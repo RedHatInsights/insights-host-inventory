@@ -656,15 +656,15 @@ class TestCreateExportWithInlineConfiguration:
         captured, capture_post = _capture_posted_body()
         with flask_app.app.app_context(), mock.patch("requests.Session.post", new=capture_post):
             now = datetime.now(UTC)
+            host_c = db_host(display_name="ccc")
+            host_c.last_check_in = now
             host_b = db_host(display_name="bbb")
             host_b.last_check_in = now - timedelta(hours=2)
             host_a = db_host(display_name="aaa")
             host_a.last_check_in = now - timedelta(hours=1)
-            host_c = db_host(display_name="ccc")
-            host_c.last_check_in = now
+            db_create_host(host=host_c)
             db_create_host(host=host_b)
             db_create_host(host=host_a)
-            db_create_host(host=host_c)
 
             assert _create_export(
                 inventory_config,
