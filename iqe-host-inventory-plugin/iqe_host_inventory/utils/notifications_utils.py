@@ -6,9 +6,7 @@ from uuid import UUID
 
 import pytest
 from iqe.base.application import Application
-from iqe.base.datafiles import get_data_path_for_plugin
 from iqe_bindings.v7.notifications_v1 import EventLogEntry
-from ocdeployer.utils import oc
 
 from iqe_host_inventory import ApplicationHostInventory
 from iqe_host_inventory.modeling.wrappers import BaseNotificationWrapper
@@ -20,6 +18,7 @@ from iqe_host_inventory.utils.datagen_utils import TagDict
 from iqe_host_inventory.utils.datagen_utils import generate_operating_system
 from iqe_host_inventory.utils.datagen_utils import generate_provider_type
 from iqe_host_inventory.utils.datagen_utils import generate_uuid
+from iqe_host_inventory.utils.k8s_utils import run_clowd_job_invocation
 from iqe_host_inventory.utils.tag_utils import assert_tags_found
 from iqe_host_inventory.utils.tag_utils import convert_tag_from_nested_to_structured
 from iqe_host_inventory_api import GroupOutWithHostCount
@@ -422,23 +421,8 @@ def create_host_data_for_notification_tests(
 
 
 def execute_stale_host_notification():
-    yaml_file = str(
-        get_data_path_for_plugin("host_inventory").joinpath("start-stale-host-notification.yaml")
-    )
-
     logger.info("Executing the stale host notification job...")
-    job_invocation = oc("apply", "-f", yaml_file, "-o", "name").stdout.decode("utf-8").strip()
-
-    logger.info("Getting the stale host notification job name")
-    jobs = oc("get", "job", "-o", "name").stdout.decode("utf-8").split("\n")
-    job = next(job for job in jobs if "host-inventory-stale-host-notification" in job)
-
-    logger.info("Waiting for the stale host notification job to finish")
-    oc("wait", "--for=condition=complete", "--timeout=3m", job)
-
-    logger.info("Deleting the stale host notification job")
-    oc("delete", job)
-    oc("delete", job_invocation)
+    run_clowd_job_invocation("start-stale-host-notification.yaml")
 
 
 def get_email_recipient(application: Application, digest: bool = False) -> str:
