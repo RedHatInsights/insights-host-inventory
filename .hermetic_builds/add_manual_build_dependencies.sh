@@ -25,9 +25,9 @@ types-setuptools==80.9.0.20250529
 typing-extensions==4.14.0
 flit-scm==1.7.0
 cython==3.1.2
-maturin==1.15.0
+maturin==1.16.0
 setuptools-rust>=1.11.0
-cffi==1.17.1
+cffi==2.1.1
 cfgv==3.4.0
 coverage==7.9.2
 cryptography==50.0.2
