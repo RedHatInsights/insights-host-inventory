@@ -9,6 +9,7 @@ from app.exceptions import ValidationException
 from app.models.host_app_data import get_app_data_models
 from app.models.schemas.views import HostFiltersSchema
 from app.serialization import CORE_VIEW_FIELDS_TO_EXPORT_FIELDS
+from app.serialization import TAG_COLUMN_PREFIX
 from app.validators import verify_uuid_format_draft4
 
 VALID_HOST_FILTER_KEYS = frozenset(HostFiltersSchema._declared_fields.keys())
@@ -30,7 +31,6 @@ CORE_SORTABLE_FIELDS = VALID_CORE_VIEW_FIELDS & IMPLEMENTED_CORE_SORT_FIELDS
 
 VALID_SORT_DIRECTIONS = frozenset({"asc", "desc"})
 
-TAG_COLUMN_PREFIX = "tag:"
 # "tag:" + namespace (255) + "/" + key (255)
 MAX_TAG_COLUMN_KEY_LENGTH = len(TAG_COLUMN_PREFIX) + 255 + 1 + 255
 

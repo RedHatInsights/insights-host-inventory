@@ -77,6 +77,10 @@ CORE_VIEW_FIELDS_TO_EXPORT_FIELDS: dict[str, list[str]] = {
 
 ALWAYS_INCLUDED_EXPORT_FIELDS = ["host_id"]
 
+TAG_COLUMN_PREFIX = "tag:"
+# Multi-value tags are shown as a single comma-separated cell, in CSV and JSON alike.
+TAG_VALUE_SEPARATOR = ", "
+
 DEFAULT_FIELDS = (
     "id",
     "account",
@@ -338,6 +342,33 @@ def _format_data_collectors(value: Any) -> str | None:
     return ", ".join(labels) if labels else None
 
 
+def _serialize_tag_column(nested_tags, column_key: str) -> str | None:
+    """Value(s) of the tag a ``tag:<namespace>/<key>`` (or ``tag:<key>``) column refers to.
+
+    Multiple values are joined into one cell; None when the host lacks the tag
+    or the tag has no value.
+    """
+    identity = column_key[len(TAG_COLUMN_PREFIX) :]
+    namespace: str | None
+    namespace, separator, key = identity.partition("/")
+    if not separator:
+        namespace, key = None, identity
+    wanted_namespace = Tag.serialize_namespace(namespace)
+
+    values: list[str] = []
+    for stored_namespace, keys in (nested_tags or {}).items():
+        if Tag.serialize_namespace(stored_namespace) != wanted_namespace:
+            continue
+        tag_values = (keys or {}).get(key)
+        if isinstance(tag_values, str):
+            tag_values = [tag_values]
+        for value in tag_values or []:
+            if value is not None and value not in values:
+                values.append(value)
+
+    return TAG_VALUE_SEPARATOR.join(values) if values else None
+
+
 def serialize_host_row_for_export(row, *, staleness, fields: list[str] | None = None):
     """Serialize a flat query row (no ORM relationship access) for the export service."""
     groups = getattr(row, "groups", None)
@@ -386,6 +417,11 @@ def serialize_host_row_for_export(row, *, staleness, fields: list[str] | None = 
         "infrastructure_vendor": getattr(row, "infrastructure_vendor", None),
         "workloads": _extract_root_keys(getattr(row, "workloads", None)),
     }
+
+    nested_tags = getattr(row, "tags", None)
+    for field in export_fields:
+        if field.startswith(TAG_COLUMN_PREFIX):
+            field_values[field] = _serialize_tag_column(nested_tags, field)
 
     return {field: field_values.get(field) for field in export_fields if field in field_values}
 

@@ -30,6 +30,7 @@ from app.models.host_app_data import get_app_data_models
 from app.serialization import _EXPORT_SERVICE_FIELDS
 from app.serialization import ALWAYS_INCLUDED_EXPORT_FIELDS
 from app.serialization import CORE_VIEW_FIELDS_TO_EXPORT_FIELDS
+from app.serialization import TAG_COLUMN_PREFIX
 from lib import metrics
 from lib.kessel import get_kessel_oauth2_credentials
 from lib.middleware import get_allowed_app_services
@@ -230,12 +231,12 @@ def resolve_export_columns(
     app_data_fields: dict[str, list[str]] = {}
 
     for col in _expand_view_columns(view_columns):
-        # Tag values are a later export.
-        if is_tag_column_key(col.get("key") or ""):
-            continue
         key = col.get("key") or ""
 
-        if key in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS:
+        if is_tag_column_key(key):
+            if key not in export_fields:
+                export_fields.append(key)
+        elif key in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS:
             for field in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS[key]:
                 if field not in export_fields:
                     export_fields.append(field)
@@ -259,6 +260,22 @@ def resolve_export_columns(
             export_fields.append(field)
 
     return export_fields, app_data_fields
+
+
+def export_column_headers(export_fields: list[str]) -> list[str]:
+    """Header (CSV) / property name (JSON) for each export field.
+
+    A tag column is headed by its tag key (``<namespace>/<key>``, or just ``<key>``
+    when it has no namespace). If that would collide with another field's header,
+    the full ``tag:`` column key is used so no column is silently overwritten.
+    """
+    non_tag_fields = {field for field in export_fields if not is_tag_column_key(field)}
+    return [
+        field.removeprefix(TAG_COLUMN_PREFIX)
+        if is_tag_column_key(field) and field.removeprefix(TAG_COLUMN_PREFIX) not in non_tag_fields
+        else field
+        for field in export_fields
+    ]
 
 
 def _format_compliance_policies(policies: Any) -> str | None:
@@ -334,6 +351,7 @@ class _StreamingExportBody:
         self._export_format = export_format.lower()
         self._export_fields = export_fields or _EXPORT_SERVICE_FIELDS
         self._custom_fields = export_fields is not None
+        self._headers = export_column_headers(self._export_fields)
         self.host_count = 0
 
     def __iter__(self):
@@ -346,12 +364,16 @@ class _StreamingExportBody:
                     yield b","
                 first = False
                 if self._custom_fields:
-                    yield json.dumps({field: host.get(field) for field in self._export_fields}).encode("utf-8")
+                    row = {
+                        header: host.get(field)
+                        for header, field in zip(self._headers, self._export_fields, strict=True)
+                    }
+                    yield json.dumps(row).encode("utf-8")
                 else:
                     yield json.dumps(host).encode("utf-8")
             yield b"]"
         elif self._export_format == "csv":
-            yield export_csv_header(self._export_fields).encode("utf-8")
+            yield export_csv_header(self._headers).encode("utf-8")
             for host in self._host_iter:
                 self.host_count += 1
                 yield export_host_to_csv_row(host, self._export_fields).encode("utf-8")
