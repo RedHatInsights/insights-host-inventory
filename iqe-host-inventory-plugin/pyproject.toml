@@ -36,7 +36,6 @@ dependencies = [
   "iqe-turnpike-plugin",
   "kessel-sdk>=2.10.0",
   "lxml",
-  "ocdeployer",
   "psycopg2-binary",
   "pytest",
   "pytest-html",
