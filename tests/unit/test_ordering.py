@@ -100,6 +100,39 @@ def test_order_by_display_name_desc_host_params_to_order_by(display_name, modifi
     order_how.assert_called_once_with(display_name, "DESC")
 
 
+@patch("api.host_query_db._order_how")
+@patch("api.host.Host.id")
+@patch("api.host.Host.modified_on")
+@patch("api.host.Host.last_check_in")
+def test_default_for_status_is_desc_host_params_to_order_by(last_check_in, modified_on, id_, order_how):
+    actual = params_to_order_by("status")
+    expected = (last_check_in.desc.return_value, modified_on.desc.return_value, id_.desc.return_value)
+    assert actual == expected
+    order_how.assert_not_called()
+
+
+@patch("api.host_query_db._order_how")
+@patch("api.host.Host.id")
+@patch("api.host.Host.modified_on")
+@patch("api.host.Host.last_check_in")
+def test_order_by_status_asc_host_params_to_order_by(last_check_in, modified_on, id_, order_how):
+    actual = params_to_order_by("status", "ASC")
+    expected = (order_how.return_value, modified_on.desc.return_value, id_.desc.return_value)
+    assert actual == expected
+    order_how.assert_called_once_with(last_check_in, "ASC")
+
+
+@patch("api.host_query_db._order_how")
+@patch("api.host.Host.id")
+@patch("api.host.Host.modified_on")
+@patch("api.host.Host.last_check_in")
+def test_order_by_status_desc_host_params_to_order_by(last_check_in, modified_on, id_, order_how):
+    actual = params_to_order_by("status", "DESC")
+    expected = (order_how.return_value, modified_on.desc.return_value, id_.desc.return_value)
+    assert actual == expected
+    order_how.assert_called_once_with(last_check_in, "DESC")
+
+
 def test_order_by_bad_field_raises_error_host_params_to_order_by():
     with pytest.raises(ValueError):
         params_to_order_by(Mock(), "fqdn")
