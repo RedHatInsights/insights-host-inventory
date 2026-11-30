@@ -42,6 +42,7 @@ from lib.views_repository import ViewPermissionError
 from lib.views_repository import get_view_by_id
 from utils.json_to_csv import export_csv_header
 from utils.json_to_csv import export_host_to_csv_row
+from utils.json_to_csv import neutralize_formula
 
 logger = get_logger(__name__)
 
@@ -363,6 +364,7 @@ class _StreamingExportBody:
         self._export_fields = export_fields or _EXPORT_SERVICE_FIELDS
         self._custom_fields = export_fields is not None
         self._headers = export_column_headers(self._export_fields)
+        self._tag_fields = {field for field in self._export_fields if is_tag_column_key(field)}
         self.host_count = 0
 
     def __iter__(self):
@@ -384,9 +386,16 @@ class _StreamingExportBody:
                     yield json.dumps(host).encode("utf-8")
             yield b"]"
         elif self._export_format == "csv":
-            yield export_csv_header(self._headers).encode("utf-8")
+            # Tag keys and values are reporter-supplied, so keep spreadsheets from evaluating them.
+            csv_headers = [
+                neutralize_formula(header) if field in self._tag_fields else header
+                for header, field in zip(self._headers, self._export_fields, strict=True)
+            ]
+            yield export_csv_header(csv_headers).encode("utf-8")
             for host in self._host_iter:
                 self.host_count += 1
+                if self._tag_fields:
+                    host = {**host, **{field: neutralize_formula(host.get(field)) for field in self._tag_fields}}
                 yield export_host_to_csv_row(host, self._export_fields).encode("utf-8")
         else:
             raise ValueError(f"Unsupported export format: {self._export_format}")

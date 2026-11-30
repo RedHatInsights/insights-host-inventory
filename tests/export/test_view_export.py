@@ -34,6 +34,7 @@ from tests.helpers import export_service_utils as es_utils
 from tests.helpers.db_utils import db_host
 from tests.helpers.export_service_utils import make_response
 from tests.helpers.test_utils import USER_IDENTITY
+from utils.json_to_csv import neutralize_formula
 
 _LEGACY_STATIC_PROFILE = {
     "os_release": "Red Hat Enterprise Linux 9.1",
@@ -1301,6 +1302,31 @@ class TestTagColumnExport:
         assert csv_rows[0] == ["host_id", "env", "display_name", "owner"]
         assert csv_rows[1] == ["h1", "prod", "a", "alice, bob"]
         assert csv_rows[2] == ["h2", "", "b", ""]
+
+    @pytest.mark.parametrize("marker", ["=", "+", "-", "@", "\t", "\r"])
+    def test_neutralize_formula_prefixes_markers(self, marker):
+        assert neutralize_formula(f"{marker}SUM(A1)") == f"'{marker}SUM(A1)"
+
+    @pytest.mark.parametrize("value", ["prod", "a=b", "", None, 5])
+    def test_neutralize_formula_leaves_other_values(self, value):
+        assert neutralize_formula(value) == value
+
+    def test_csv_neutralizes_tag_values_and_headers_only(self):
+        fields = ["host_id", "tag:=cmd", "display_name", "tag:owner"]
+        hosts = [{"host_id": "h1", "tag:=cmd": "x", "display_name": "=keep", "tag:owner": "@evil, -bob"}]
+
+        csv_rows = list(csv.reader(io.StringIO(_format_export_data(hosts, "csv", export_fields=fields))))
+
+        assert csv_rows[0] == ["host_id", "'=cmd", "display_name", "owner"]
+        assert csv_rows[1] == ["h1", "x", "=keep", "'@evil, -bob"]
+
+    def test_json_does_not_neutralize_tags(self):
+        fields = ["host_id", "tag:=cmd"]
+        hosts = [{"host_id": "h1", "tag:=cmd": "=SUM(A1)"}]
+
+        json_rows = json.loads(_format_export_data(hosts, "json", export_fields=fields))
+
+        assert json_rows == [{"host_id": "h1", "=cmd": "=SUM(A1)"}]
 
     def test_same_key_tags_are_not_overwritten_in_json(self):
         fields = ["host_id", "tag:insights-client/env", "tag:satellite/env"]
