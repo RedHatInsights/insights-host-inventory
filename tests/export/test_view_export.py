@@ -1258,32 +1258,57 @@ class TestTagColumnExport:
 
         assert result["tag:owner"] is None
 
-    def test_headers_use_tag_key(self):
+    def test_headers_use_bare_tag_key(self):
         fields = ["host_id", "tag:insights-client/env", "tag:owner", "display_name"]
 
-        assert export_column_headers(fields) == ["host_id", "insights-client/env", "owner", "display_name"]
+        assert export_column_headers(fields) == ["host_id", "env", "owner", "display_name"]
 
-    def test_header_collision_falls_back_to_column_key(self):
-        fields = ["host_id", "display_name", "tag:display_name", "tag:owner"]
+    def test_same_key_in_different_namespaces_keeps_namespace(self):
+        fields = ["tag:insights-client/env", "tag:satellite/env", "tag:owner", "tag:ns1/owner", "tag:region"]
 
-        assert export_column_headers(fields) == ["host_id", "display_name", "tag:display_name", "owner"]
+        assert export_column_headers(fields) == [
+            "insights-client/env",
+            "satellite/env",
+            "owner",
+            "ns1/owner",
+            "region",
+        ]
+
+    def test_header_collision_with_other_field_falls_back(self):
+        fields = ["host_id", "display_name", "tag:display_name", "tag:ns1/display_name", "tag:owner"]
+
+        assert export_column_headers(fields) == [
+            "host_id",
+            "display_name",
+            "tag:display_name",
+            "ns1/display_name",
+            "owner",
+        ]
 
     def test_json_and_csv_output(self):
-        fields = ["host_id", "tag:ns1/owner", "display_name", "tag:owner"]
+        fields = ["host_id", "tag:ns1/env", "display_name", "tag:owner"]
         hosts = [
-            {"host_id": "h1", "tag:ns1/owner": "carol", "display_name": "a", "tag:owner": "alice, bob"},
-            {"host_id": "h2", "tag:ns1/owner": None, "display_name": "b", "tag:owner": None},
+            {"host_id": "h1", "tag:ns1/env": "prod", "display_name": "a", "tag:owner": "alice, bob"},
+            {"host_id": "h2", "tag:ns1/env": None, "display_name": "b", "tag:owner": None},
         ]
 
         json_rows = json.loads(_format_export_data(hosts, "json", export_fields=fields))
-        assert json_rows[0] == {"host_id": "h1", "ns1/owner": "carol", "display_name": "a", "owner": "alice, bob"}
-        assert list(json_rows[0]) == ["host_id", "ns1/owner", "display_name", "owner"]
-        assert json_rows[1]["ns1/owner"] is None
+        assert json_rows[0] == {"host_id": "h1", "env": "prod", "display_name": "a", "owner": "alice, bob"}
+        assert list(json_rows[0]) == ["host_id", "env", "display_name", "owner"]
+        assert json_rows[1]["env"] is None
 
         csv_rows = list(csv.reader(io.StringIO(_format_export_data(hosts, "csv", export_fields=fields))))
-        assert csv_rows[0] == ["host_id", "ns1/owner", "display_name", "owner"]
-        assert csv_rows[1] == ["h1", "carol", "a", "alice, bob"]
+        assert csv_rows[0] == ["host_id", "env", "display_name", "owner"]
+        assert csv_rows[1] == ["h1", "prod", "a", "alice, bob"]
         assert csv_rows[2] == ["h2", "", "b", ""]
+
+    def test_same_key_tags_are_not_overwritten_in_json(self):
+        fields = ["host_id", "tag:insights-client/env", "tag:satellite/env"]
+        hosts = [{"host_id": "h1", "tag:insights-client/env": "prod", "tag:satellite/env": "dev"}]
+
+        json_rows = json.loads(_format_export_data(hosts, "json", export_fields=fields))
+
+        assert json_rows == [{"host_id": "h1", "insights-client/env": "prod", "satellite/env": "dev"}]
 
     def test_get_hosts_to_export_includes_tag_columns(self, flask_app, db_create_host):
         with flask_app.app.app_context():

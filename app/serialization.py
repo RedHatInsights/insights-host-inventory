@@ -342,17 +342,22 @@ def _format_data_collectors(value: Any) -> str | None:
     return ", ".join(labels) if labels else None
 
 
+def parse_tag_column_key(column_key: str) -> tuple[str | None, str]:
+    """Split ``tag:<namespace>/<key>`` (or ``tag:<key>``) into (namespace, key)."""
+    namespace: str | None
+    namespace, separator, key = column_key.removeprefix(TAG_COLUMN_PREFIX).partition("/")
+    if not separator:
+        return None, namespace or ""
+    return namespace, key
+
+
 def _serialize_tag_column(nested_tags, column_key: str) -> str | None:
     """Value(s) of the tag a ``tag:<namespace>/<key>`` (or ``tag:<key>``) column refers to.
 
     Multiple values are joined into one cell; None when the host lacks the tag
     or the tag has no value.
     """
-    identity = column_key[len(TAG_COLUMN_PREFIX) :]
-    namespace: str | None
-    namespace, separator, key = identity.partition("/")
-    if not separator:
-        namespace, key = None, identity
+    namespace, key = parse_tag_column_key(column_key)
     wanted_namespace = Tag.serialize_namespace(namespace)
 
     values: list[str] = []

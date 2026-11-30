@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections import Counter
 from collections.abc import Iterator
 from http import HTTPStatus
 from typing import Any
@@ -31,6 +32,7 @@ from app.serialization import _EXPORT_SERVICE_FIELDS
 from app.serialization import ALWAYS_INCLUDED_EXPORT_FIELDS
 from app.serialization import CORE_VIEW_FIELDS_TO_EXPORT_FIELDS
 from app.serialization import TAG_COLUMN_PREFIX
+from app.serialization import parse_tag_column_key
 from lib import metrics
 from lib.kessel import get_kessel_oauth2_credentials
 from lib.middleware import get_allowed_app_services
@@ -265,17 +267,26 @@ def resolve_export_columns(
 def export_column_headers(export_fields: list[str]) -> list[str]:
     """Header (CSV) / property name (JSON) for each export field.
 
-    A tag column is headed by its tag key (``<namespace>/<key>``, or just ``<key>``
-    when it has no namespace). If that would collide with another field's header,
-    the full ``tag:`` column key is used so no column is silently overwritten.
+    A tag column is headed by its bare tag key, like the table. Unlike the table
+    (which shows the namespace in a tooltip), an export can't tell same-key tags
+    apart, so a header that would collide with another column's falls back to
+    ``<namespace>/<key>``, then to the full ``tag:`` column key. Either way no
+    column is silently overwritten.
     """
-    non_tag_fields = {field for field in export_fields if not is_tag_column_key(field)}
-    return [
-        field.removeprefix(TAG_COLUMN_PREFIX)
-        if is_tag_column_key(field) and field.removeprefix(TAG_COLUMN_PREFIX) not in non_tag_fields
-        else field
+    candidates = [
+        [parse_tag_column_key(field)[1], field.removeprefix(TAG_COLUMN_PREFIX), field]
+        if is_tag_column_key(field)
+        else [field]
         for field in export_fields
     ]
+    headers = [options[0] for options in candidates]
+    for level in (1, 2):
+        counts = Counter(headers)
+        headers = [
+            options[min(level, len(options) - 1)] if counts[header] > 1 else header
+            for options, header in zip(candidates, headers, strict=True)
+        ]
+    return headers
 
 
 def _format_compliance_policies(policies: Any) -> str | None:
