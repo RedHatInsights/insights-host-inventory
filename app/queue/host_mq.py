@@ -402,18 +402,26 @@ class HBIMessageConsumerBase:
 
         Extracts the producer's span context from message headers so that
         per-message spans are parented under the upstream trace (e.g. ingress).
-        Flushes the session per-message so SQL operations appear under the message span.
+        Flushes per-message writes under that message's span, unless a subclass batches them.
         """
         if OTEL_MQ_ENABLED:
             self._producer_ctx = self._extract_producer_context(msg)
 
+        previous_results = len(self.processed_rows)
         token = self._process_message_core(msg)
         try:
-            db.session.flush()
+            result = self.processed_rows[-1] if len(self.processed_rows) > previous_results else None
+            self._flush_message(result)
         finally:
             if token:
                 otel_context_api.detach(token)
             self._producer_ctx = None
+
+    def _flush_message(self, result: OperationResult | None) -> None:  # noqa: ARG002
+        db.session.flush()
+
+    def _flush_pending_host_creates(self) -> None:
+        pass
 
     def _process_single_message(self, msg: Message) -> None:
         """Process a single Kafka message, conditionally emitting a child span."""
@@ -596,8 +604,7 @@ class HBIMessageConsumerBase:
     def _run_batch(self, valid_messages: list) -> None:
         """Execute the batch processing logic (message handling, DB commit, post-processing).
 
-        Each message is flushed individually inside _process_single_message_in_batch
-        so its SQL operations appear as children of its mq.process span.
+        The final flush makes pending creates visible to the before_commit outbox hook.
         """
         with no_expire_on_commit(db.session):
             try:
@@ -613,6 +620,7 @@ class HBIMessageConsumerBase:
                 # The before_commit event listener (outbox processing) runs SQL queries
                 # (SELECT/INSERT/DELETE) that would otherwise appear as orphaned root
                 # traces since per-message span contexts have already been detached.
+                self._flush_pending_host_creates()
                 with suppress_instrumentation() if self._has_upstream_trace else nullcontext():
                     db.session.commit()
                 committed_at_ns = time.time_ns()
@@ -872,6 +880,53 @@ class HostMessageConsumer(HBIMessageConsumerBase):
 
 
 class IngressMessageConsumer(HostMessageConsumer):
+    _pending_create_keys: set[tuple[str, str, str]] | None = None
+
+    @override
+    def _run_batch(self, valid_messages: list) -> None:
+        if len(valid_messages) > 1 and not self._is_retry:
+            self._pending_create_keys = set()
+        try:
+            super()._run_batch(valid_messages)
+        finally:
+            self._pending_create_keys = None
+
+    @staticmethod
+    def _host_lookup_keys(host: Host, *, pending: bool = False) -> set[tuple[str, str, str]]:
+        keys = {
+            (host.org_id, field, str(value))
+            for field in ("provider_id", "subscription_manager_id")
+            if (value := getattr(host, field)) is not None
+        }
+        if host.id is not None:
+            keys.add((host.org_id, "id", str(host.id).replace("-", "").lower()))
+        insights_id = host.insights_id or (DEFAULT_INSIGHTS_ID if pending else None)
+        if insights_id is not None:
+            keys.add((host.org_id, "insights_id", str(insights_id).replace("-", "").lower()))
+        return keys
+
+    @override
+    def _flush_pending_host_creates(self) -> None:
+        if self._pending_create_keys:
+            # The INSERTs belong to several message traces. Keep the shared SQL
+            # out of the span for the message that prompted the flush.
+            with suppress_instrumentation():
+                db.session.flush()
+            self._pending_create_keys.clear()
+
+    @override
+    def _flush_message(self, result: OperationResult | None) -> None:
+        if (
+            self._pending_create_keys is not None
+            and isinstance(result, OperationResult)
+            and result.event_type is EventType.created
+        ):
+            self._pending_create_keys.update(self._host_lookup_keys(result.row, pending=True))
+            return
+
+        self._flush_pending_host_creates()
+        super()._flush_message(result)
+
     @override
     def process_message(
         self,
@@ -903,8 +958,16 @@ class IngressMessageConsumer(HostMessageConsumer):
 
             log_add_host_attempt(logger, input_host, sp_fields_to_log, identity)
             processed_hosts = [result.row for result in self.processed_rows if result is not None]
+            if self._pending_create_keys and self._pending_create_keys & self._host_lookup_keys(input_host):
+                # A matching pending create must be visible to the database
+                # fallback, even if the in-memory matcher misses it.
+                self._flush_pending_host_creates()
             host_row, add_result = host_repository.add_host(
-                input_host, identity, operation_args=operation_args, existing_hosts=processed_hosts
+                input_host,
+                identity,
+                operation_args=operation_args,
+                existing_hosts=processed_hosts,
+                before_update=self._flush_pending_host_creates if self._pending_create_keys else None,
             )
 
             # Set owner_id on the persisted host
