@@ -163,7 +163,8 @@ def log_audit_event(
     Never pass bodies, credentials, raw identity headers or exception text.
     """
     # SEC-MON-REQ-1: shared fields for EOI-1/2/3/4/5/7/8/11 operation call sites.
-    logger.info(
+    logger.log(
+        logging.INFO if outcome == "success" else logging.WARNING,
         "Security audit event",
         extra={
             **asdict(context),

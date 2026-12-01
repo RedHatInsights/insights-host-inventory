@@ -1,7 +1,8 @@
 # HBI audit logging
 
 Use `app.audit` for SEC-MON-REQ-1 operation results. The default configuration
-emits one JSON record per line to stdout through `inventory.audit` at INFO.
+emits one JSON record per line to stdout through `inventory.audit` at `INFO`
+for success and `WARNING` for failure.
 Custom `INVENTORY_LOGGING_CONFIG_FILE` configurations must retain the audit logger,
 handler and formatter.
 
@@ -10,7 +11,7 @@ handler and formatter.
 | Field | Meaning |
 |---|---|
 | `timestamp` | UTC emission time in ISO 8601 format. |
-| `logger`, `level`, `message` | `inventory.audit`, `INFO`, and `Security audit event`. |
+| `logger`, `level`, `message` | `inventory.audit`, `INFO` or `WARNING`, and `Security audit event`. |
 | `action`, `resource_type`, `resource_id` | Static operation name, resource kind and affected identifier; unknown identifiers are null. |
 | `outcome` | `success` or `failure`, reflecting the actual result. |
 | `principal`, `principal_type`, `org_id` | Validated actor and tenant, or an explicitly supplied system actor and tenant scope. Unknown values remain null. |
