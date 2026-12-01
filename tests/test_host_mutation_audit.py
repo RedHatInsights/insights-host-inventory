@@ -510,6 +510,8 @@ def test_ingestion_mixed_actor_tenant_trace_and_batch_rollback(
             wrap_message(minimal_host(org_id=f"org-{index}").data(), platform_metadata=metadata)
         )
         message.headers.return_value = [("traceparent", f"00-{index:032x}-{index:016x}-01".encode())]
+        if not tracing_enabled:
+            message.headers.return_value.append(("binary-metadata", b"\xff"))
         message.topic.return_value = "platform.inventory.host-ingress"
         messages.append(message)
     original_commit = type(db.session()).commit

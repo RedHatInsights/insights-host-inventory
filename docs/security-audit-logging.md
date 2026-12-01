@@ -33,11 +33,11 @@ validated target and actor fields.
 
 ## Host operations and transaction boundaries
 
-Emit one individual audit record per committed host operation. Ingestion DB batches
-keep separate records for each operation, including repeated operations on the same
-host. Collector buffering/forwarding can batch those records without aggregating
-their contents. Aggregation requires measured volume and an approved format that
-preserves the required evidence; no sampling or aggregation is implemented here.
+Emit one success record per completed host operation that commits. Ingestion DB
+batches keep separate records for each operation, including repeated operations on
+the same host. Collectors can buffer and forward those records in batches while
+preserving each record. Aggregation would require measured volume and an approved
+format that preserves the required evidence.
 
 Measure records/second and average serialized bytes per resource type with a
 representative workload, including reaper and membership changes. Daily uncompressed
@@ -48,13 +48,16 @@ size forwarding and retention in [Phase 3 (RHINENG-33800)](https://issues.redhat
 | Operation | Action / resource type / identifier |
 |---|---|
 | Core ingress create/update | `CREATE` or `UPDATE` / `host` / persisted host UUID |
-| Ingress rejection before its result is known | `INGEST` / `host` / resolved UUID when available, otherwise null |
+| Ingress failure before create/update classification | `INGEST` / `host` / resolved UUID when available, otherwise null |
 | System-profile update | `UPDATE` / `host` / persisted host UUID |
 | Host patch | `UPDATE` / `host` / host UUID |
 | Explicit host check-in | `CHECK_IN` / `host` / host UUID |
 | Replace/merge a facts namespace | `UPDATE` / `host_facts` / `host_UUID:namespace` |
 | Bulk tags | `UPDATE` / `host_tags` / each changed host UUID |
 | Delete by ID/filter/all, including callers of the shared deletion helper | `DELETE` / `host` / each deleted host UUID |
+
+The feature-gated non-production `/_admin/hosts` endpoint uses a separate write path
+outside this audit scope.
 
 `AuditEvent` carries only scalar identifiers and an immutable context snapshot.
 Capture it while the original request/message context is active, then emit success
@@ -76,13 +79,12 @@ Write/commit failures use static reasons (`mutation_failed`, `transaction_failed
 `system_profile_update_failed`, `result_preparation_failed`). A repository failure
 before host resolution uses a null resource ID because the candidate UUID can
 differ from the deduplicated host. Ingress, system-profile and host-app successes
-are recorded after the database batch commits. An audit failure from a message
-handler describes the failed attempt. A caught handler error can leave partial
-writes that commit with the batch under the existing Kafka error handling.
-SIEM queries for ingestion failures must include `action=INGEST`; a rejection
-before resolving a host cannot reliably be labeled `CREATE` or `UPDATE`.
-For tags, a failed host's unflushed
-state is expired so it cannot leak into the successful remainder of the chunk.
+are recorded after the existing Kafka database batch commits. A failure record
+from a message handler describes the failed attempt. The existing Kafka error
+handling can commit partial writes from a failed attempt with the rest of the
+batch. Include `action=INGEST` in SIEM queries for these ingress failures.
+For tags, a failed host's unflushed state is expired so it cannot leak into the
+successful remainder of the chunk.
 
 Validated originating identities are preserved per message. Identity-free RHSM
 ingress uses `ingress-consumer`, and org-only system-profile processing uses
@@ -90,8 +92,10 @@ ingress uses `ingress-consumer`, and org-only system-profile processing uses
 uses `host-delete:<control_rule>` (or `host-delete`) and the affected host's org.
 No synthetic identity is presented as an authenticated user or host originator.
 When message spans or MQ tracing are disabled, a valid incoming W3C trace ID is
-still retained; `span_id` is null because there is no local message span. Missing
-or invalid incoming trace context does not reuse an unrelated batch trace.
+still retained, with `span_id` left null. Audit context extraction for ingress
+and workspace messages skips optional headers that cannot be decoded. Both trace
+fields are null when the message has neither a local span nor valid incoming
+trace context.
 
 ## Reaper
 
@@ -231,11 +235,11 @@ downstream readiness and delivery evidence are tracked in
 | `timestamp` | UTC emission time in ISO 8601 format. |
 | `logger`, `level`, `message` | `inventory.audit`, `INFO` or `WARNING`, and `Security audit event`. |
 | `action`, `resource_type`, `resource_id` | Static operation name, resource kind and affected identifier; unknown identifiers are null. |
-| `outcome` | `success` or `failure`, reflecting the actual result. |
+| `outcome` | `success` or `failure` for the recorded operation or attempt. |
 | `principal`, `principal_type`, `org_id` | Validated actor and tenant, or an explicitly supplied system actor and tenant scope. Unknown values remain null. |
 | `request_id` | HTTP `x-rh-insights-request-id` or explicit message correlation; no thread-local fallback. |
 | `trace_id`, `span_id` | Active OTel context or validated producer trace; independent of sampling. `span_id` is null without a local span. |
-| `user_ip` | Explicit original-user IP, normalized as IPv4/IPv6. Proxy headers are not read automatically. |
+| `user_ip` | Original-user IP when supplied explicitly. The current HBI emitters leave this field null. |
 | `reason` | Optional allowlisted result code, such as `permission_denied`; unknown codes become `unspecified_reason`. |
 
 ## Usage

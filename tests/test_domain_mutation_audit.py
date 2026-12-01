@@ -544,17 +544,19 @@ def test_staleness_delete_locks_its_target(flask_client, db_create_staleness_cul
 
 
 @pytest.mark.parametrize(
-    "message_spans,operations,failure",
+    "message_spans,tracing_enabled,operations,failure",
     [
-        (True, ("create",), None),
-        (False, ("create", "update"), None),
-        (True, ("create", "update"), "workspace_commit"),
-        (True, ("create", "update"), "batch_commit"),
-        (True, ("create", "create"), "batch_commit"),
+        (True, True, ("create",), None),
+        (False, True, ("create", "update"), None),
+        (False, False, ("create",), None),
+        (True, True, ("create", "update"), "workspace_commit"),
+        (True, True, ("create", "update"), "batch_commit"),
+        (True, True, ("create", "create"), "batch_commit"),
     ],
 )
 def test_workspace_commits_preserve_actual_outcomes(
     message_spans,
+    tracing_enabled,
     operations,
     failure,
     flask_app,
@@ -566,7 +568,7 @@ def test_workspace_commits_preserve_actual_outcomes(
 ):
     provider, _ = otel_provider()
     monkeypatch.setattr(host_mq, "tracer", provider.get_tracer(__name__))
-    monkeypatch.setattr(host_mq, "OTEL_MQ_ENABLED", True)
+    monkeypatch.setattr(host_mq, "OTEL_MQ_ENABLED", tracing_enabled)
     monkeypatch.setattr(host_mq, "OTEL_MQ_MESSAGE_SPANS_ENABLED", message_spans)
     consumer = host_mq.WorkspaceMessageConsumer(
         MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock
@@ -584,6 +586,8 @@ def test_workspace_commits_preserve_actual_outcomes(
             ("request_id", f"request-{index}".encode()),
             ("traceparent", f"00-{index:032x}-{index:016x}-01".encode()),
         ]
+        if not tracing_enabled:
+            msg.headers.return_value.append(("binary-metadata", b"\xff"))
         msg.topic.return_value = "workspace-audit-test"
         messages.append(msg)
     original = type(db.session()).commit

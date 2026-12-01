@@ -761,13 +761,14 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
         org_id = validated_operation_msg["org_id"]
         operation = validated_operation_msg["operation"]
         workspace = validated_operation_msg["workspace"]
-        request_id = decode_kafka_headers(headers).get("request_id")
+        audit_headers = decode_kafka_headers(headers, skip_invalid_utf8=True)
+        request_id = audit_headers.get("request_id")
         self._initialize_message_context(request_id, org_id=org_id)
         identity = create_mock_identity_with_org_id(org_id)
         identity.account_number = validated_operation_msg["account_number"]
         audit_context = with_message_audit_trace(
             capture_audit_context(system_actor="workspace-consumer", org_id=org_id, request_id=request_id),
-            decode_kafka_headers(headers),
+            audit_headers,
             local_span=self._should_emit_message_span(),
         )
         logger.info(f"Received {operation} message for workspace ID {workspace['id']}")
@@ -877,7 +878,7 @@ class HostMessageConsumer(HBIMessageConsumerBase):
     @metrics.ingress_message_handler_time.time()
     @override
     def handle_message(self, message: str | bytes, headers: list[tuple[str, bytes]] | None = None) -> OperationResult:
-        self._audit_headers = decode_kafka_headers(headers)
+        self._audit_headers = decode_kafka_headers(headers, skip_invalid_utf8=True)
         validated_operation_msg = parse_operation_message(message, HostOperationSchema)
         platform_metadata = validated_operation_msg.get("platform_metadata", {})
 
@@ -1217,7 +1218,7 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
         try:
             persisted_ids = self._upsert_hosts(model_class, application, org_id, valid_hosts_list, changed_ids)
         except Exception:
-            # SEC-MON-REQ-1 EOI-1/11: the consumer rolls back this message's writes.
+            # SEC-MON-REQ-1 EOI-1/11: report the failed write attempt.
             for row in valid_hosts_list:
                 AuditEvent("UPSERT", "host_app_data", f"{application.value}:{row['host_id']}", context).emit(
                     "failure", reason="projection_write_failed"
@@ -1237,8 +1238,9 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
         result.audit_events = [
             AuditEvent("UPSERT", "host_app_data", f"{application.value}:{host_id}", context) for host_id in changed_ids
         ]
+        persisted_id_set = set(persisted_ids)
         for row in valid_hosts_list:
-            if row["host_id"] not in persisted_ids:
+            if row["host_id"] not in persisted_id_set:
                 AuditEvent("UPSERT", "host_app_data", f"{application.value}:{row['host_id']}", context).emit(
                     "failure", reason="host_not_found"
                 )
