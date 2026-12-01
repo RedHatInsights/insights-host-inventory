@@ -16,10 +16,12 @@ from unittest.mock import patch
 
 import pytest
 from marshmallow import ValidationError as MarshmallowValidationError
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as SQLASession
 
 from app.exceptions import OutboxSaveException
+from app.exceptions import ValidationException
 from app.models import Group
 from app.models import HostGroupAssoc
 from app.models.database import db
@@ -29,12 +31,14 @@ from app.models.schemas import OutboxSchema
 from app.queue.events import EventType
 from app.queue.host_mq import IngressMessageConsumer
 from app.queue.host_mq import WorkspaceMessageConsumer
+from lib import host_outbox_events
 from lib.host_outbox_events import _collect_pending_ops_for_session
 from lib.outbox_repository import _create_update_event_payload
 from lib.outbox_repository import remove_event_from_outbox
 from lib.outbox_repository import write_event_to_outbox
 from lib.outbox_repository import write_events_to_outbox_batch
 from tests.helpers.api_utils import build_hosts_url
+from tests.helpers.mq_utils import FakeMessage
 from tests.helpers.mq_utils import generate_kessel_workspace_message
 from tests.helpers.mq_utils import wrap_message
 from tests.helpers.outbox_utils import assert_outbox_empty
@@ -46,6 +50,72 @@ from tests.helpers.test_utils import SYSTEM_IDENTITY
 from tests.helpers.test_utils import generate_uuid
 from tests.helpers.test_utils import get_platform_metadata
 from tests.helpers.test_utils import minimal_host
+
+
+@pytest.mark.parametrize("failure", [None, "batched", "individual"])
+def test_ingestion_commits_outbox_at_batch_boundary(
+    failure, flask_app, event_producer_mock, notification_event_producer_mock, monkeypatch
+):
+    kafka = Mock()
+    consumer = IngressMessageConsumer(kafka, flask_app, event_producer_mock, notification_event_producer_mock)
+    metadata = get_platform_metadata(SYSTEM_IDENTITY)
+    messages = [
+        FakeMessage(message=json.dumps(wrap_message(minimal_host().data(), platform_metadata=metadata)))
+        for _ in range(3)
+    ]
+    kafka.consume.return_value = messages
+
+    original_handle = consumer.handle_message
+
+    def handle_message(value, headers=None):
+        if value == messages[1].value():
+            # A released inner savepoint's outbox operation still rolls back with the message.
+            with db.session.begin_nested():
+                original_handle(value, headers)
+                db.session.flush()
+            raise ValidationException("test rejection after flush")
+        return original_handle(value, headers)
+
+    monkeypatch.setattr(consumer, "handle_message", handle_message)
+    use_batches = failure != "individual"
+    monkeypatch.setattr(host_outbox_events, "OUTBOX_USE_BATCHED_QUERIES", use_batches)
+    method = "write_events_to_outbox_batch" if use_batches else "write_event_to_outbox"
+    writer = Mock(wraps=getattr(host_outbox_events.outbox_repository, method))
+    monkeypatch.setattr(host_outbox_events.outbox_repository, method, writer)
+    interrupt = Mock(side_effect=[False, True])
+
+    if failure:
+        writer.side_effect = OperationalError(None, None, RuntimeError("test outbox unavailable"))
+        with pytest.raises(OutboxSaveException):
+            consumer.event_loop(interrupt)
+        kafka.commit.assert_not_called()
+        assert Host.query.count() == Outbox.query.count() == 0
+    else:
+        consumer.event_loop(interrupt)
+        kafka.commit.assert_called_once_with(asynchronous=False)
+        persisted_ids = {str(host.id) for host in Host.query.all()}
+        assert len(persisted_ids) == 2
+        assert {host_id for _, host_id, _ in writer.call_args.args[0]} == persisted_ids
+
+    writer.assert_called_once()
+    if use_batches:
+        assert len(writer.call_args.args[0]) == 2
+
+
+@pytest.mark.parametrize("use_batches", [False, True])
+def test_existing_savepoints_still_write_outbox_on_release(use_batches, db_create_host, monkeypatch):
+    host = db_create_host()
+    host_id = str(host.id)
+    monkeypatch.setattr(host_outbox_events, "OUTBOX_USE_BATCHED_QUERIES", use_batches)
+
+    with capture_outbox_calls("lib.outbox_repository.write_event_to_outbox", passthrough=True) as calls:
+        for index in (1, 2):
+            with db.session.begin_nested():
+                host.ansible_host = f"savepoint-{index}"
+                db.session.flush()
+            assert [call["host_id"] for call in calls] == [host_id] * index
+        db.session.commit()
+        assert len(calls) == 2
 
 
 class TestOutboxE2ECases:

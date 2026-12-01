@@ -103,10 +103,12 @@ from lib import host_repository
 from lib.db import is_deadlock_error
 from lib.db import no_expire_on_commit
 from lib.db import raw_db_connection
+from lib.db import session_guard
 from lib.feature_flags import FLAG_HBI_DEDUP_IGNORE_INSIGHTS_ID
 from lib.feature_flags import FLAG_INVENTORY_REJECT_RHSM_PAYLOADS
 from lib.feature_flags import get_flag_value
 from lib.group_repository import UngroupedGroupCache
+from lib.host_outbox_events import outbox_message_savepoint
 from lib.host_repository import host_exists
 from lib.host_repository import insights_id_owner_has_multiple_hosts
 from utils.system_profile_log import extract_host_dict_sp_to_log
@@ -260,6 +262,7 @@ class OperationResult:
 
 class HBIMessageConsumerBase:
     _has_upstream_trace: ClassVar[bool] = False
+    _isolate_message_writes: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -409,8 +412,9 @@ class HBIMessageConsumerBase:
         if OTEL_MQ_ENABLED:
             self._producer_ctx = self._extract_producer_context(msg)
 
-        token = self._process_message_core(msg)
+        token = None
         try:
+            token = self._process_message_core(msg)
             db.session.flush()
         finally:
             if token:
@@ -475,16 +479,21 @@ class HBIMessageConsumerBase:
         span, token = self._start_deferred_message_span(msg)
         start_ns = None if span else time.time_ns()
         try:
-            result = self.handle_message(msg.value(), headers=msg.headers())
-            self._enrich_span_from_threadctx(span)
-            if isinstance(result, OperationResult):
-                result.request_id = getattr(threadctx, "request_id", None)
-                result.org_id = getattr(threadctx, "org_id", None)
-                result.otel_context = otel_context_api.get_current()
-                result.otel_span = span
+            # Workspace handlers own their commits; batched host writes own a savepoint.
+            with outbox_message_savepoint(db.session()) if self._isolate_message_writes else nullcontext():
+                result = self.handle_message(msg.value(), headers=msg.headers())
+                self._enrich_span_from_threadctx(span)
+                if isinstance(result, OperationResult):
+                    result.request_id = getattr(threadctx, "request_id", None)
+                    result.org_id = getattr(threadctx, "org_id", None)
+                    result.otel_context = otel_context_api.get_current()
+                    result.otel_span = span
+                if self._isolate_message_writes:
+                    # Flush inside the savepoint. The outer commit writes the queued outbox events.
+                    db.session.flush()
+                metrics.consumed_message_size.observe(len(str(msg).encode("utf-8")))
+                self.success_metric.inc()
             self.processed_rows.append(result)
-            metrics.consumed_message_size.observe(len(str(msg).encode("utf-8")))
-            self.success_metric.inc()
         except OperationalError as oe:
             self._record_processing_error(span, msg, start_ns or 0, oe)
             if span:
@@ -506,6 +515,10 @@ class HBIMessageConsumerBase:
                 otel_context_api.detach(token)
             self.failure_metric.inc()
             logger.exception("Unable to process message", extra={"incoming_message": msg.value()})
+            if isinstance(exc, (InvalidRequestError, StaleDataError, IntegrityError, UniqueViolation)):
+                raise  # Preserve the event loop's existing database retry policy.
+            # Keep an acknowledgement entry even when every message in the batch is rejected.
+            self.processed_rows.append(None)
         else:
             if span is None and OTEL_MQ_SLOW_MESSAGE_MS > 0:
                 self._emit_slow_message_span(msg, start_ns or 0, time.time_ns())
@@ -514,6 +527,9 @@ class HBIMessageConsumerBase:
 
     def _record_processing_error(self, span, msg: Message, start_ns: int, exc: Exception) -> None:
         """Record error on live span or emit retroactive error span."""
+        if self._isolate_message_writes:
+            StalenessCache.clear()
+            UngroupedGroupCache.clear()
         if span is not None:
             self._mark_span_error(span, exc)
         else:
@@ -726,28 +742,30 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
         logger.info(f"Received {operation} message for workspace ID {workspace['id']}")
 
         if operation == "create":
-            try:
-                with db.session.begin_nested():
-                    group = group_repository.add_group(
-                        group_name=workspace["name"],
-                        org_id=org_id,
-                        account=identity.account_number,
-                        group_id=workspace["id"],
-                        ungrouped=(validated_operation_msg["workspace"]["type"] == "ungrouped-hosts"),
-                        created_on=workspace.get("created"),
-                        modified_on=workspace.get("modified"),
-                    )
-                return OperationResult(
-                    group,
-                    None,
-                    None,
-                    EventType.created,
-                    partial(log_create_group_via_mq, logger, workspace["id"]),
-                )
-
-            except IntegrityError, UniqueViolation:
-                logger.warning(f"Group with ID {workspace['id']} already exists; skipping creation")
-                return None
+            # Workspace update/delete already own per-message commits. CREATE must
+            # use the same boundary so later messages cannot commit or roll back this create.
+            with session_guard(db.session, close=False):
+                try:
+                    with db.session.begin_nested():
+                        group = group_repository.add_group(
+                            group_name=workspace["name"],
+                            org_id=org_id,
+                            account=identity.account_number,
+                            group_id=workspace["id"],
+                            ungrouped=(validated_operation_msg["workspace"]["type"] == "ungrouped-hosts"),
+                            created_on=workspace.get("created"),
+                            modified_on=workspace.get("modified"),
+                        )
+                except IntegrityError, UniqueViolation:
+                    logger.warning(f"Group with ID {workspace['id']} already exists; skipping creation")
+                    return None
+            return OperationResult(
+                group,
+                None,
+                None,
+                EventType.created,
+                partial(log_create_group_via_mq, logger, workspace["id"]),
+            )
 
         elif operation == "update":
             group_to_update = group_repository.get_group_by_id_from_db(str(workspace["id"]), org_id)
@@ -802,6 +820,7 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
 
 class HostMessageConsumer(HBIMessageConsumerBase):
     _has_upstream_trace = True
+    _isolate_message_writes = True
 
     @metrics.ingress_message_handler_time.time()
     @override
@@ -1016,6 +1035,7 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
     """Consumer for host application data from downstream services (Advisor, Vulnerability, Patch, etc.)."""
 
     _has_upstream_trace = True
+    _isolate_message_writes = True
 
     # Mapping of application names to their corresponding model and schema classes
     APPLICATION_MAP = {

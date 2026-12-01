@@ -15,13 +15,83 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.models import Group
+from app.models import Host
+from app.models import db
 from app.queue.event_producer import EventProducer
 from app.queue.host_mq import MAX_RETRIES
 from app.queue.host_mq import IngressMessageConsumer
+from app.queue.host_mq import SystemProfileMessageConsumer
 from app.queue.host_mq import WorkspaceMessageConsumer
 from tests.helpers.mq_utils import FakeMessage
+from tests.helpers.mq_utils import generate_kessel_workspace_message
+from tests.helpers.mq_utils import wrap_message
 from tests.helpers.test_utils import SYSTEM_IDENTITY
 from tests.helpers.test_utils import generate_uuid
+from tests.helpers.test_utils import get_platform_metadata
+from tests.helpers.test_utils import minimal_host
+
+
+@pytest.mark.parametrize("consumer_type", [IngressMessageConsumer, SystemProfileMessageConsumer])
+def test_partial_profile_update_rolls_back_one_message(
+    consumer_type,
+    flask_app,
+    event_producer_mock,
+    notification_event_producer_mock,
+    db_create_host,
+    db_get_host,
+    monkeypatch,
+):
+    healthy, rejected = [db_create_host(extra_data={"system_profile_facts": {"number_of_cpus": 1}}) for _ in range(2)]
+    rejected_id, original_name = rejected.id, rejected.display_name
+    original_update = Host._add_or_update_normalized_system_profiles
+
+    def update_profile(host, data):
+        if host.id == rejected_id and host in db.session:
+            host.display_name = "uncommitted name"
+            host.static_system_profile.number_of_cpus = 99
+            raise RuntimeError("normalized update failed")
+        return original_update(host, data)
+
+    monkeypatch.setattr(Host, "_add_or_update_normalized_system_profiles", update_profile)
+    kafka = mock.Mock()
+    kafka.consume.return_value = [
+        FakeMessage(
+            message=json.dumps(
+                wrap_message(
+                    minimal_host(
+                        id=str(host.id),
+                        org_id=host.org_id,
+                        insights_id=str(host.insights_id),
+                        system_profile={"number_of_cpus": 4},
+                    ).data(),
+                    platform_metadata=get_platform_metadata(),
+                )
+            )
+        )
+        for host in (healthy, rejected)
+    ]
+    consumer = consumer_type(kafka, flask_app, event_producer_mock, notification_event_producer_mock)
+    consumer.event_loop(mock.Mock(side_effect=[False, True]))
+
+    assert db_get_host(rejected_id).display_name == original_name
+    assert db_get_host(rejected_id).static_system_profile.number_of_cpus == 1
+    assert db_get_host(healthy.id).static_system_profile.number_of_cpus == 4
+    kafka.commit.assert_called_once_with(asynchronous=False)
+
+
+def test_workspace_create_survives_later_batch_rollback(
+    flask_app, event_producer_mock, notification_event_producer_mock, monkeypatch
+):
+    workspace_id = generate_uuid()
+    msg = FakeMessage(message=json.dumps(generate_kessel_workspace_message("create", workspace_id, "workspace")))
+    consumer = WorkspaceMessageConsumer(mock.Mock(), flask_app, event_producer_mock, notification_event_producer_mock)
+    commit = mock.Mock(wraps=db.session.commit, side_effect=[mock.DEFAULT, RuntimeError("final commit failed")])
+    monkeypatch.setattr(db.session, "commit", commit)
+    with pytest.raises(RuntimeError, match="final commit failed"):
+        consumer._run_batch([msg])
+    assert Group.query.filter_by(id=workspace_id).one().name == "workspace"
+    consumer.consumer.commit.assert_not_called()
 
 
 @mock.patch.object(
