@@ -93,7 +93,7 @@ uses `host-delete:<control_rule>` (or `host-delete`) and the affected host's org
 No synthetic identity is presented as an authenticated user or host originator.
 When message spans or MQ tracing are disabled, a valid incoming W3C trace ID is
 still retained, with `span_id` left null. Audit context extraction for ingress
-messages skips optional headers that cannot be decoded. Both trace
+and workspace messages skips optional headers that cannot be decoded. Both trace
 fields are null when the message has neither a local span nor valid incoming
 trace context.
 
@@ -122,6 +122,37 @@ the grouped RBAC queries and retains ORM deletion/outbox hooks. It prevents anot
 transaction's removal from being reported as this process's successful deletion.
 Competing writers wait for the chunk transaction; this adds no per-host SELECT.
 It does not introduce DB/Kafka atomicity or redefine mutable eligibility predicates.
+
+## Groups and workspaces
+
+| Operation | Action / resource type / identifier |
+|---|---|
+| Local group create/update/delete | `CREATE`, `UPDATE`, `DELETE` / `group` / group UUID |
+| Membership addition/removal/move | `CREATE` or `DELETE` / `group_membership` / `group_UUID:host_UUID` |
+| Delegated RBAC request | `REQUEST_CREATE`, `REQUEST_UPDATE`, `REQUEST_DELETE` / `workspace_request` / workspace UUID when known |
+
+Group metadata events use this transaction's recorded inserts, deletes and name
+changes; they need no before/after graph queries. Membership records come from
+the rows this transaction deletes (SQL `RETURNING`/affected-row results) and the
+associations it inserts, rather than observing another actor's before/after
+state. Opposite changes within one transaction cancel; savepoint retries discard
+their rolled-back records. Newly observed external workspace mirrors are not
+claimed as locally created groups. Group transactions record any local ungrouped
+group they insert. During ingestion, the event identifies the host when the
+operation assigns it to the default group or creates that group locally under
+`BYPASS_KESSEL`. With Kessel enabled, the workspace consumer records creation
+of the ungrouped group. Failed group operations identify the attempted group
+scope with reason `group_mutation_failed`.
+
+A successful `workspace_request` event means the RBAC call returned successfully;
+it does not assert that the HBI mirror or later host changes committed. Errors
+use `workspace_request_failed`; create requests without an ID fail with null ID.
+Workspace messages identify the known `workspace-consumer` system actor, with
+their tenant and available request/producer trace context. A create uses the
+existing savepoint. Its audit outcome follows the transaction that commits or
+rolls it back, which may belong to a later update or delete in the same batch.
+Updates and deletes record the outcome of their repository transaction.
+Duplicate creates and missing mirrors produce no mutation success.
 
 ## Host-app projections
 

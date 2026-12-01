@@ -34,9 +34,11 @@ from opentelemetry.trace import SpanKind
 from opentelemetry.trace import StatusCode
 from psycopg2.errors import UniqueViolation
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from api.cache import delete_cached_system
@@ -723,6 +725,32 @@ class HBIMessageConsumerBase:
 
 
 class WorkspaceMessageConsumer(HBIMessageConsumerBase):
+    @override
+    def _run_batch(self, valid_messages: list) -> None:
+        session = db.session()
+
+        def finish_creates(session: Session, *, committed: bool) -> None:
+            if session.in_nested_transaction():
+                return
+            # A later update or delete may commit pending creates before the batch ends.
+            for result in self.processed_rows:
+                if isinstance(result, OperationResult):
+                    for audit_event in result.audit_events:
+                        audit_event.emit(
+                            "success" if committed else "failure", reason=None if committed else "transaction_failed"
+                        )
+                    result.audit_events.clear()
+
+        after_commit = partial(finish_creates, committed=True)
+        after_rollback = partial(finish_creates, committed=False)
+        sqlalchemy_event.listen(session, "after_commit", after_commit)
+        sqlalchemy_event.listen(session, "after_rollback", after_rollback)
+        try:
+            super()._run_batch(valid_messages)
+        finally:
+            sqlalchemy_event.remove(session, "after_commit", after_commit)
+            sqlalchemy_event.remove(session, "after_rollback", after_rollback)
+
     @metrics.ingress_message_handler_time.time()
     @override
     def handle_message(
@@ -733,12 +761,20 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
         org_id = validated_operation_msg["org_id"]
         operation = validated_operation_msg["operation"]
         workspace = validated_operation_msg["workspace"]
-        self._initialize_message_context(None, org_id=org_id)
+        audit_headers = decode_kafka_headers(headers, skip_invalid_utf8=True)
+        request_id = audit_headers.get("request_id")
+        self._initialize_message_context(request_id, org_id=org_id)
         identity = create_mock_identity_with_org_id(org_id)
         identity.account_number = validated_operation_msg["account_number"]
+        audit_context = with_message_audit_trace(
+            capture_audit_context(system_actor="workspace-consumer", org_id=org_id, request_id=request_id),
+            audit_headers,
+            local_span=self._should_emit_message_span(),
+        )
         logger.info(f"Received {operation} message for workspace ID {workspace['id']}")
 
         if operation == "create":
+            event = AuditEvent("CREATE", "group", str(workspace["id"]), audit_context)
             try:
                 with db.session.begin_nested():
                     group = group_repository.add_group(
@@ -750,17 +786,18 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
                         created_on=workspace.get("created"),
                         modified_on=workspace.get("modified"),
                     )
-                return OperationResult(
-                    group,
-                    None,
-                    None,
-                    EventType.created,
-                    partial(log_create_group_via_mq, logger, workspace["id"]),
-                )
-
             except IntegrityError, UniqueViolation:
                 logger.warning(f"Group with ID {workspace['id']} already exists; skipping creation")
                 return None
+            except Exception:
+                event.emit("failure", reason="mutation_failed")
+                raise
+
+            result = OperationResult(
+                group, None, None, EventType.created, partial(log_create_group_via_mq, logger, workspace["id"])
+            )
+            result.audit_events.append(event)
+            return result
 
         elif operation == "update":
             group_to_update = group_repository.get_group_by_id_from_db(str(workspace["id"]), org_id)
@@ -775,6 +812,7 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
                 patch_data=workspace,
                 identity=identity,
                 event_producer=self.event_producer,
+                audit_context=audit_context,
             )
             return OperationResult(
                 None,
@@ -789,6 +827,7 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
                 group_id_list=[str(workspace["id"])],
                 identity=identity,
                 event_producer=self.event_producer,
+                audit_context=audit_context,
             )
             return OperationResult(
                 None,
