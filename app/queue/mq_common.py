@@ -24,9 +24,15 @@ def common_message_parser(message: str | bytes):
         raise
 
 
-def decode_kafka_headers(headers: list[tuple[str, bytes]] | None) -> dict[str, str]:
-    """Decode Kafka message headers into a plain dict of strings."""
+def decode_kafka_headers(
+    headers: list[tuple[str, bytes]] | None, *, skip_invalid_utf8: bool = False
+) -> dict[str, str]:
+    """Decode Kafka headers. Audit callers can skip optional headers with invalid UTF-8."""
     result = {}
     for key, value in headers or []:
-        result[key] = value.decode("utf-8") if isinstance(value, bytes) else value
+        try:
+            result[key] = value.decode("utf-8") if isinstance(value, bytes) else value
+        except UnicodeDecodeError:
+            if not skip_invalid_utf8:
+                raise
     return result

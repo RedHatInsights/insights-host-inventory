@@ -17,6 +17,7 @@ from api import host as host_api
 from app.logging import threadctx
 from app.models import Host
 from app.models import db
+from app.queue import host_mq
 from jobs.host_reaper import run as host_reaper_run
 from lib import host_delete
 from tests.helpers.api_utils import build_facts_url
@@ -24,8 +25,11 @@ from tests.helpers.api_utils import build_hosts_url
 from tests.helpers.db_utils import DB_FACTS
 from tests.helpers.db_utils import DB_FACTS_NAMESPACE
 from tests.helpers.db_utils import minimal_db_host
+from tests.helpers.mq_utils import wrap_message
 from tests.helpers.test_utils import USER_IDENTITY
 from tests.helpers.test_utils import generate_uuid
+from tests.helpers.test_utils import get_platform_metadata
+from tests.helpers.test_utils import minimal_host
 
 pytestmark = pytest.mark.usefixtures("restore_thread_context")
 
@@ -473,6 +477,177 @@ def test_partial_commits_keep_per_host_outcomes(
             assert bool(persisted.tags) == (event["outcome"] == "success")
 
 
+@pytest.mark.parametrize(
+    "failure,message_spans,tracing_enabled",
+    [(None, True, True), (None, False, True), (None, False, False), ("flush", True, True), ("commit", True, True)],
+)
+def test_ingestion_mixed_actor_tenant_trace_and_batch_rollback(
+    failure,
+    message_spans,
+    tracing_enabled,
+    flask_app,
+    event_producer_mock,
+    notification_event_producer_mock,
+    audit_output,
+    monkeypatch,
+    otel_provider,
+):
+    provider, _ = otel_provider()
+    monkeypatch.setattr(host_mq, "tracer", provider.get_tracer(__name__))
+    monkeypatch.setattr(host_mq, "OTEL_MQ_ENABLED", tracing_enabled)
+    monkeypatch.setattr(host_mq, "OTEL_MQ_MESSAGE_SPANS_ENABLED", message_spans)
+    consumer = host_mq.IngressMessageConsumer(
+        MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock
+    )
+    messages = []
+    for index in (1, 2):
+        identity = deepcopy(USER_IDENTITY)
+        identity["org_id"] = f"org-{index}"
+        identity["user"]["user_id"] = f"user-{index}"
+        metadata = {**get_platform_metadata(identity), "request_id": f"request-{index}"}
+        message = MagicMock()
+        message.value.return_value = json.dumps(
+            wrap_message(minimal_host(org_id=f"org-{index}").data(), platform_metadata=metadata)
+        )
+        message.headers.return_value = [("traceparent", f"00-{index:032x}-{index:016x}-01".encode())]
+        if not tracing_enabled:
+            message.headers.return_value.append(("binary-metadata", b"\xff"))
+        message.topic.return_value = "platform.inventory.host-ingress"
+        messages.append(message)
+    original_commit = type(db.session()).commit
+    original_flush = type(db.session()).flush
+
+    def commit(session):
+        assert records(audit_output) == []
+        if failure == "commit":
+            raise RuntimeError("batch failed")
+        original_commit(session)
+
+    def flush(session, *args, **kwargs):
+        if failure == "flush" and len(consumer.processed_rows) == 2:
+            raise RuntimeError("batch failed")
+        original_flush(session, *args, **kwargs)
+
+    def publish():
+        assert len(records(audit_output)) == 2
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(db.session()), "commit", commit)
+        patch.setattr(type(db.session()), "flush", flush)
+        patch.setattr(consumer, "post_process_rows", publish)
+        if failure:
+            with pytest.raises(RuntimeError, match="batch failed"):
+                consumer._run_batch(messages)
+        else:
+            consumer._run_batch(messages)
+    events = records(audit_output)
+    assert len(events) == 2
+    for index, (event, result) in enumerate(zip(events, consumer.processed_rows, strict=True), 1):
+        assert event["action"] == "CREATE"
+        assert event["resource_type"] == "host"
+        assert event["resource_id"] == str(result.persisted_host_ids[0])
+        assert event["org_id"] == f"org-{index}"
+        assert event["principal"] == f"user-{index}"
+        assert event["request_id"] == f"request-{index}"
+        assert event["trace_id"] == f"{index:032x}"
+        assert bool(event["span_id"]) == message_spans
+        assert event["outcome"] == ("failure" if failure else "success")
+    assert Host.query.count() == (0 if failure else 2)
+
+
+@pytest.mark.parametrize("consumer_class", [host_mq.IngressMessageConsumer, host_mq.SystemProfileMessageConsumer])
+@pytest.mark.parametrize("failure", [None, "commit", "publication"])
+def test_ingestion_audits_actual_handles_after_batch_commit(
+    consumer_class,
+    failure,
+    flask_app,
+    event_producer_mock,
+    notification_event_producer_mock,
+    db_create_host,
+    audit_output,
+    monkeypatch,
+):
+    # Real handlers, repositories, SQL flush/commit and JSON formatter; fake only Kafka delivery.
+    existing = db_create_host()
+    existing_id = str(existing.id)
+    consumer = consumer_class(MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock)
+    host_data = minimal_host(org_id=USER_IDENTITY["org_id"]).data()
+    if consumer_class is host_mq.SystemProfileMessageConsumer:
+        host_data["id"] = existing_id
+        host_data["system_profile"] = {"arch": "x86_64"}
+    metadata = get_platform_metadata(identity=USER_IDENTITY)
+    msg = MagicMock()
+    msg.value.return_value = json.dumps(wrap_message(host_data, platform_metadata=metadata))
+    msg.headers.return_value = []
+    msg.topic.return_value = "platform.inventory.host-ingress"
+    original_commit = type(db.session()).commit
+
+    def commit(session):
+        assert records(audit_output) == []
+        if failure == "commit":
+            raise RuntimeError("private-ingestion-error")
+        original_commit(session)
+
+    def publish():
+        assert records(audit_output)[0]["outcome"] == "success"
+        if failure == "publication":
+            raise RuntimeError("private-ingestion-error")
+
+    monkeypatch.setattr(type(db.session()), "commit", commit)
+    monkeypatch.setattr(consumer, "post_process_rows", publish)
+    if failure:
+        with pytest.raises(RuntimeError, match="private-ingestion-error"):
+            consumer._run_batch([msg])
+    else:
+        consumer._run_batch([msg])
+    (result,) = consumer.processed_rows
+    (event,) = records(audit_output)
+    assert event["resource_id"] == str(result.persisted_host_ids[0])
+    assert event["org_id"] == USER_IDENTITY["org_id"]
+    assert event["request_id"] == metadata["request_id"]
+    assert event["outcome"] == ("failure" if failure == "commit" else "success")
+    assert event["action"] == ("UPDATE" if consumer_class is host_mq.SystemProfileMessageConsumer else "CREATE")
+    assert event["principal"] == (
+        "system-profile-consumer"
+        if consumer_class is host_mq.SystemProfileMessageConsumer
+        else USER_IDENTITY["user"]["user_id"]
+    )
+    persisted = Host.query.filter(Host.id == event["resource_id"]).one_or_none()
+    assert (persisted is not None) == (failure != "commit" or consumer_class is host_mq.SystemProfileMessageConsumer)
+    assert "private-ingestion-error" not in audit_output.getvalue()
+
+
+@pytest.mark.parametrize("consumer_class", [host_mq.IngressMessageConsumer, host_mq.SystemProfileMessageConsumer])
+def test_ingestion_repository_error_before_result_is_audited(
+    consumer_class, flask_app, event_producer_mock, notification_event_producer_mock, audit_output, monkeypatch
+):
+    consumer = consumer_class(MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock)
+    host_data = minimal_host(org_id=USER_IDENTITY["org_id"]).data()
+    host_data["system_profile"] = {"arch": "x86_64"}
+    metadata = get_platform_metadata(identity=USER_IDENTITY)
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("private-query-and-payload")
+
+    repository_method = "add_host" if consumer_class is host_mq.IngressMessageConsumer else "update_system_profile"
+    monkeypatch.setattr(host_mq.host_repository, repository_method, fail)
+    with pytest.raises(RuntimeError, match="private-query-and-payload"):
+        consumer.handle_message(json.dumps(wrap_message(host_data, platform_metadata=metadata)))
+    (event,) = records(audit_output)
+    assert event["outcome"] == "failure"
+    assert event["resource_type"] == "host"
+    assert event["resource_id"] is None
+    assert event["org_id"] == USER_IDENTITY["org_id"]
+    assert event["request_id"] == metadata["request_id"]
+    assert event["principal"] == (
+        USER_IDENTITY["user"]["user_id"]
+        if consumer_class is host_mq.IngressMessageConsumer
+        else "system-profile-consumer"
+    )
+    assert consumer.processed_rows == []
+    assert "private-" not in audit_output.getvalue()
+
+
 def test_tag_failure_discards_partial_mutation(api_post, db_create_host, db_get_host, audit_output, monkeypatch):
     failed_id = str(db_create_host().id)
     successful_id = str(db_create_host().id)
@@ -500,3 +675,127 @@ def test_tag_failure_discards_partial_mutation(api_post, db_create_host, db_get_
     assert db_get_host(failed_id).tags_alt == []
     assert db_get_host(successful_id).tags == {"test": {"env": ["prod"]}}
     assert "private-" not in audit_output.getvalue()
+
+
+@pytest.mark.parametrize("message_spans", [True, False])
+def test_rhsm_without_identity_uses_processing_actor(
+    message_spans, flask_app, event_producer_mock, notification_event_producer_mock, audit_output, monkeypatch
+):
+    monkeypatch.setattr(host_mq, "OTEL_MQ_MESSAGE_SPANS_ENABLED", message_spans)
+    consumer = host_mq.IngressMessageConsumer(
+        MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock
+    )
+    host_data = minimal_host(
+        org_id=USER_IDENTITY["org_id"],
+        reporter="rhsm-conduit",
+        subscription_manager_id=generate_uuid(),
+    ).data()
+    msg = MagicMock()
+    msg.value.return_value = json.dumps(wrap_message(host_data, platform_metadata={"request_id": "rhsm-request"}))
+    msg.headers.return_value = []
+    msg.topic.return_value = "platform.inventory.host-ingress"
+    monkeypatch.setattr(consumer, "post_process_rows", lambda: None)
+    consumer._run_batch([msg])
+    (event,) = records(audit_output)
+    assert event["outcome"] == "success"
+    assert event["principal"] == "ingress-consumer"
+    assert event["principal_type"] == "SystemActor"
+    assert event["org_id"] == USER_IDENTITY["org_id"]
+    assert event["request_id"] == "rhsm-request"
+    assert event["resource_id"] == str(consumer.processed_rows[0].persisted_host_ids[0])
+
+
+@pytest.mark.parametrize("tracing_enabled", [True, False])
+def test_invalid_ingress_identity_keeps_trace_without_trusting_actor(
+    tracing_enabled, flask_app, event_producer_mock, notification_event_producer_mock, audit_output, monkeypatch
+):
+    monkeypatch.setattr(host_mq, "OTEL_MQ_ENABLED", tracing_enabled)
+    monkeypatch.setattr(host_mq, "OTEL_MQ_MESSAGE_SPANS_ENABLED", False)
+    consumer = host_mq.IngressMessageConsumer(
+        MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock
+    )
+    msg = MagicMock()
+    msg.value.return_value = json.dumps(
+        wrap_message(
+            minimal_host().data(),
+            platform_metadata={"request_id": "rejected-request", "b64_identity": "invalid"},
+        )
+    )
+    msg.headers.return_value = [("traceparent", b"00-00000000000000000000000000000001-0000000000000001-00")]
+    msg.topic.return_value = "platform.inventory.host-ingress"
+    monkeypatch.setattr(consumer, "post_process_rows", lambda: None)
+    consumer._run_batch([msg])
+    (event,) = records(audit_output)
+    assert event["action"] == "AUTHENTICATE"
+    assert event["outcome"] == "failure"
+    assert event["principal"] is None
+    assert event["org_id"] is None
+    assert event["trace_id"] == "00000000000000000000000000000001"
+    assert event["span_id"] is None
+    assert event["request_id"] == "rejected-request"
+
+
+def test_system_profile_noop_has_no_mutation_event(
+    flask_app, event_producer_mock, notification_event_producer_mock, db_create_host, audit_output, monkeypatch
+):
+    host_id = str(db_create_host(extra_data={"system_profile_facts": {"arch": "x86_64"}}).id)
+    consumer = host_mq.SystemProfileMessageConsumer(
+        MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock
+    )
+    msg = MagicMock()
+    msg.value.return_value = json.dumps(
+        wrap_message(
+            {
+                "id": host_id,
+                "org_id": USER_IDENTITY["org_id"],
+                "system_profile": {"arch": "x86_64"},
+            },
+            platform_metadata={"request_id": "noop-request"},
+        )
+    )
+    msg.headers.return_value = []
+    msg.topic.return_value = "platform.inventory.system-profile"
+    monkeypatch.setattr(consumer, "post_process_rows", lambda: None)
+    consumer._run_batch([msg])
+    assert records(audit_output) == []
+    consumer.consumer.commit.assert_called_once_with(asynchronous=False)
+
+
+@pytest.mark.parametrize("rejection", ["not_found", "empty_profile"])
+def test_system_profile_rejection_preserves_other_committed_operations(
+    rejection,
+    flask_app,
+    event_producer_mock,
+    notification_event_producer_mock,
+    db_create_host,
+    db_get_host,
+    audit_output,
+    monkeypatch,
+):
+    host_id = str(db_create_host(extra_data={"system_profile_facts": {"number_of_cpus": 1}}).id)
+    consumer = host_mq.SystemProfileMessageConsumer(
+        MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock
+    )
+    messages = []
+    for index in (1, 2, 3):
+        data = {"id": host_id, "org_id": USER_IDENTITY["org_id"], "system_profile": {"number_of_cpus": index * 2}}
+        if index == 2:
+            if rejection == "not_found":
+                data["id"] = generate_uuid()
+            else:
+                data["system_profile"] = {}
+        msg = MagicMock()
+        msg.value.return_value = json.dumps(wrap_message(data, platform_metadata={"request_id": f"request-{index}"}))
+        msg.headers.return_value = []
+        msg.topic.return_value = "platform.inventory.system-profile"
+        messages.append(msg)
+    monkeypatch.setattr(consumer, "post_process_rows", lambda: None)
+    consumer._run_batch(messages)
+    events = records(audit_output)
+    assert len(events) == 3
+    successes = [event for event in events if event["outcome"] == "success"]
+    assert len(successes) == 2
+    assert {event["request_id"] for event in successes} == {"request-1", "request-3"}
+    assert all(event["resource_id"] == host_id for event in successes)
+    assert db_get_host(host_id).static_system_profile.number_of_cpus == 6
+    consumer.consumer.commit.assert_called_once_with(asynchronous=False)

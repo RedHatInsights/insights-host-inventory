@@ -33,17 +33,23 @@ validated target and actor fields.
 
 ## Host operations and transaction boundaries
 
-Emit one success record per completed host operation that commits. Collectors
-can buffer and forward those records in batches while preserving each record.
+Emit one success record per completed host operation that commits. Ingestion DB
+batches keep separate records for each operation, including repeated operations on
+the same host. Collectors can buffer and forward those records in batches while
+preserving each record. Aggregation would require measured volume and an approved
+format that preserves the required evidence.
 
 Measure records/second and average serialized bytes per resource type with a
-representative workload, including reaper. Daily uncompressed
+representative workload, including reaper and membership changes. Daily uncompressed
 GB is `records_per_second * average_record_bytes * 86400 / 1e9`; message counts alone
 underestimate messages with multiple host operations. Use these measurements to
 size forwarding and retention in [Phase 3 (RHINENG-33800)](https://issues.redhat.com/browse/RHINENG-33800).
 
 | Operation | Action / resource type / identifier |
 |---|---|
+| Core ingress create/update | `CREATE` or `UPDATE` / `host` / persisted host UUID |
+| Ingress failure before create/update classification | `INGEST` / `host` / resolved UUID when available, otherwise null |
+| System-profile update | `UPDATE` / `host` / persisted host UUID |
 | Host patch | `UPDATE` / `host` / host UUID |
 | Explicit host check-in | `CHECK_IN` / `host` / host UUID |
 | Replace/merge a facts namespace | `UPDATE` / `host_facts` / `host_UUID:namespace` |
@@ -56,21 +62,40 @@ outside this audit scope.
 `AuditEvent` carries only scalar identifiers and an immutable context snapshot.
 Capture it while the original request/message context is active, then emit success
 after the applicable transaction commits. Patch/facts commit per changed host;
-tags and deletes commit per chunk. Earlier chunks remain successful if a later
-chunk rolls back. A no-op patch or tag update produces no mutation success
-event. The tag API's processed count includes unchanged hosts and excludes
-rolled-back batches. Bodies, facts values, tag values and display names are excluded.
+tags and deletes commit per chunk; ingestion commits its DB batch. Earlier chunks
+remain successful if a later chunk rolls back. A no-op patch/tag/system-profile
+update produces no mutation success event; the tag API's processed count still
+includes unchanged hosts, but excludes rolled-back batches. Missing/foreign-tenant hosts do not become
+successful changes. Bodies, facts values, tag values and display names are excluded.
 
-Patch/facts publish business events after DB commit. A later Kafka
+Ingestion and patch/facts publish business events after DB commit. A later Kafka
 publication failure does not turn the committed mutation into a database failure.
 The deletion helper retains its existing pre-commit publication sequence; a failed
 publication rolls back that chunk. Its results and success callbacks are released
 after commit. This does not make DB/Kafka effects atomic or delivery exactly once.
 
-Write and commit failures use static reasons such as `mutation_failed`,
-`tag_update_failed`, `delete_failed` and `publication_unavailable`.
+Write/commit failures use static reasons (`mutation_failed`, `transaction_failed`,
+`tag_update_failed`, `delete_failed`, `publication_unavailable`, `ingestion_failed`,
+`system_profile_update_failed`, `result_preparation_failed`). A repository failure
+before host resolution uses a null resource ID because the candidate UUID can
+differ from the deduplicated host. Ingress and system-profile successes
+are recorded after the existing Kafka database batch commits. A failure record
+from a message handler describes the failed attempt. The existing Kafka error
+handling can commit partial writes from a failed attempt with the rest of the
+batch. Include `action=INGEST` in SIEM queries for these ingress failures.
 For tags, a failed host's unflushed state is expired so it cannot leak into the
 successful remainder of the chunk.
+
+Validated originating identities are preserved per message. Identity-free RHSM
+ingress uses `ingress-consumer`, and org-only system-profile processing uses
+`system-profile-consumer`, both with `principal_type=SystemActor`. A deletion job
+uses `host-delete:<control_rule>` (or `host-delete`) and the affected host's org.
+No synthetic identity is presented as an authenticated user or host originator.
+When message spans or MQ tracing are disabled, a valid incoming W3C trace ID is
+still retained, with `span_id` left null. Audit context extraction for ingress
+messages skips optional headers that cannot be decoded. Both trace
+fields are null when the message has neither a local span nor valid incoming
+trace context.
 
 ## Reaper
 
@@ -108,7 +133,7 @@ It does not introduce DB/Kafka atomicity or redefine mutable eligibility predica
 | `outcome` | `success` or `failure` for the recorded operation or attempt. |
 | `principal`, `principal_type`, `org_id` | Validated actor and tenant, or an explicitly supplied system actor and tenant scope. Unknown values remain null. |
 | `request_id` | HTTP `x-rh-insights-request-id` or explicit message correlation; no thread-local fallback. |
-| `trace_id`, `span_id` | Active OTel context, independent of sampling; null when unavailable. |
+| `trace_id`, `span_id` | Active OTel context or validated producer trace; independent of sampling. `span_id` is null without a local span. |
 | `user_ip` | Original-user IP when supplied explicitly. The current HBI emitters leave this field null. |
 | `reason` | Optional allowlisted result code, such as `permission_denied`; unknown codes become `unspecified_reason`. |
 
