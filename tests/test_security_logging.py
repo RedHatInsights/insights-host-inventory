@@ -489,4 +489,12 @@ def test_unrelated_export_schema_rejection_is_not_authentication_failure(audit_o
         del resource["format"]
     with pytest.raises(export_service_mq.ValidationError):
         export_service_mq.parse_export_service_message(json.dumps(payload))
-    assert audit_output.getvalue() == ""
+    if case == "unrelated_schema":
+        (event,) = map(json.loads, audit_output.getvalue().splitlines())
+        assert event["action"] == "EXPORT"
+        assert event["outcome"] == "failure"
+        assert event["reason"] == "invalid_export_request"
+        assert event["principal"] == USER_IDENTITY["user"]["user_id"]
+        assert event["org_id"] == USER_IDENTITY["org_id"]
+    else:
+        assert audit_output.getvalue() == ""
