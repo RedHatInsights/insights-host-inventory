@@ -391,7 +391,7 @@ def _get_export_service_access_token(inventory_config: Config) -> str:
         token_response = oauth_client.get_token()
         return token_response.access_token
     except Exception:
-        logger.exception("Failed to get export-service access token")
+        logger.error("Failed to get export-service access token")
         raise
 
 
@@ -502,7 +502,7 @@ def create_export(
             identityHeader, exportUUID, inventory_config, exportFormat
         )
     except Exception:
-        logger.exception("Failed to build export-service request headers for export %s", exportUUID)
+        logger.error("Failed to build export-service request headers for export %s", exportUUID)
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
@@ -649,7 +649,7 @@ def create_export(
         logger.info(f"Trying to get data for org_id: {identity.org_id}")
 
         if hosts_iter is not None:
-            logger.debug(f"Trying to upload data using URL:{request_url}")
+            logger.debug("Trying to upload data for export %s", exportUUID)
             export_body = _StreamingExportBody(hosts_iter, exportFormat, export_fields=export_fields)
             response = session.post(
                 url=request_url,
@@ -700,7 +700,7 @@ def _handle_export_error(
     exportUUID: UUID,
     exportFormat: str,
 ):
-    logger.error(error_message)
+    logger.error("Export %s failed with status %s", exportUUID, status_code)
     try:
         response = session.post(
             url=request_url,
@@ -709,13 +709,13 @@ def _handle_export_error(
         )
         _handle_export_response(response, exportUUID, exportFormat)
     except Exception:
-        logger.exception(f"Failed to report export error to export-service for export {exportUUID}")
+        logger.error("Failed to report export error to export-service for export %s", exportUUID)
 
 
 def _handle_export_response(response: Response, exportUUID: UUID, exportFormat: str):
     if response.status_code == HTTPStatus.ACCEPTED:
         if response.text != "":
-            logger.info(f"{response.text} for export ID {str(exportUUID)} in {exportFormat.upper()} format")
+            logger.info("Export %s accepted (%s)", exportUUID, exportFormat.upper())
     elif "already been processed" in (response.text or "").lower():
         logger.warning(f"Export {exportUUID} was already processed (duplicate delivery); treating as success")
     else:

@@ -28,6 +28,10 @@ Bulk-tag credential parsing, ingress identity/owner checks and export security
 checks emit explicit events where they bypass the HTTP boundary. Export schema
 credential failures are logged only for a validated HBI target, using a validated
 export UUID for correlation when available.
+Export diagnostics use static messages with the export ID or status when available.
+Export consumer error spans record the error status without exception details.
+Owner-mismatch records use the `ingress-consumer` system actor for identity-free
+RHSM messages. The host identifier is null when the host is unresolved.
 
 ## Event fields
 

@@ -72,6 +72,8 @@ class ExportEventSchema(Schema):
 
 
 class ExportServiceConsumer(HBIMessageConsumerBase):
+    _include_message_error_details = False  # Export message errors can contain credentials.
+
     @metrics.export_service_message_handler_time.time()
     @override
     def handle_message(
@@ -96,8 +98,6 @@ class ExportServiceConsumer(HBIMessageConsumerBase):
                 and validated_msg["data"]["resource_request"]["application"] == EXPORT_SERVICE_APPLICATION
             ):
                 logger.info("Found host-inventory application export message")
-                logger.debug("parsed_message: %s", validated_msg)
-
                 if create_export(validated_msg, inventory_config()):
                     metrics.export_service_message_handler_success.inc()
                     return OperationResult(
@@ -109,8 +109,8 @@ class ExportServiceConsumer(HBIMessageConsumerBase):
             else:
                 logger.debug("Found export message not related to host-inventory")
                 return None
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.error("Error processing host-inventory export message")
             metrics.export_service_message_handler_failure.inc()
             return None
         finally:
@@ -120,7 +120,7 @@ class ExportServiceConsumer(HBIMessageConsumerBase):
 
 @metrics.export_service_message_parsing_time.time()
 def parse_export_service_message(message):
-    parsed_message = common_message_parser(message)
+    parsed_message = common_message_parser(message, log_message_details=False)
     try:
         parsed_export_msg = ExportEventSchema().load(parsed_message)
         return parsed_export_msg

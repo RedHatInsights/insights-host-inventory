@@ -3,6 +3,7 @@
 import asyncio
 import json
 from base64 import b64encode
+from logging import DEBUG
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -13,9 +14,9 @@ from connexion.options import SwaggerUIOptions
 from connexion.resolver import Resolver
 from flask import abort
 from logstash_formatter import LogstashFormatterV1
-from marshmallow import ValidationError
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
+from opentelemetry.trace import StatusCode
 
 from app import render_exception
 from app import telemetry
@@ -27,6 +28,7 @@ from app.exceptions import ValidationException
 from app.logging import threadctx
 from app.queue import export_service
 from app.queue import export_service_mq
+from app.queue import host_mq
 from app.queue.host_mq import IngressMessageConsumer
 from app.security_logging import SecurityAuditMiddleware
 from app.tags_blueprint import tags_bp
@@ -392,7 +394,8 @@ def test_ingestion_invalid_identity_is_audited_without_trusting_tenant(audit_out
     assert "untrusted-org" not in audit_output.getvalue()
 
 
-def test_ingestion_owner_mismatch_preserves_verified_system_actor(audit_output, monkeypatch):
+@pytest.mark.parametrize("identity_present", [True, False])
+def test_ingestion_owner_mismatch_uses_original_actor_and_unresolved_host(audit_output, monkeypatch, identity_present):
     consumer = object.__new__(IngressMessageConsumer)
     monkeypatch.setattr(
         "app.queue.host_mq.deserialize_host",
@@ -402,66 +405,25 @@ def test_ingestion_owner_mismatch_preserves_verified_system_actor(audit_output, 
         ),
     )
     threadctx.request_id = "ingestion-a"
+    host = {
+        "org_id": SYSTEM_IDENTITY["org_id"],
+        "reporter": "puptoo" if identity_present else "rhsm-conduit",
+        "subscription_manager_id": HOST_ID,
+        "system_profile": {},
+    }
+    metadata = {"b64_identity": encoded_identity(SYSTEM_IDENTITY)} if identity_present else {}
     with pytest.raises(ValidationException):
-        consumer.process_message(
-            {"org_id": SYSTEM_IDENTITY["org_id"], "reporter": "puptoo", "system_profile": {}},
-            {"b64_identity": encoded_identity(SYSTEM_IDENTITY)},
-        )
+        consumer.process_message(host, metadata)
     (event,) = map(json.loads, audit_output.getvalue().splitlines())
     assert event["action"] == "INGEST"
-    assert event["principal"] == SYSTEM_IDENTITY["system"]["cn"]
+    assert event["resource_id"] is None
+    assert event["principal"] == (SYSTEM_IDENTITY["system"]["cn"] if identity_present else "ingress-consumer")
+    assert event["principal_type"] == ("System" if identity_present else "SystemActor")
     assert event["org_id"] == SYSTEM_IDENTITY["org_id"]
     assert event["reason"] == "owner_mismatch"
 
 
-@pytest.mark.parametrize("credential", [None, 123, [], "missing"])
-def test_export_schema_credential_rejection_is_audited(audit_output, credential):
-    payload = export_payload()
-    resource = payload["data"]["resource_request"]
-    resource["x-rh-identity"] = credential
-    resource.pop("x_rh_identity")
-    resource["resource"] = "hosts"
-    if credential == "missing":
-        del resource["x-rh-identity"]
-    payload.update(
-        {
-            "id": HOST_ID,
-            "source": export_service_mq.EXPORT_EVENT_SOURCE,
-            "subject": "test",
-            "specversion": "1.0",
-            "type": "test",
-            "time": "2026-11-18T12:00:00Z",
-            "redhatorgid": "untrusted-org",
-            "dataschema": "test",
-        }
-    )
-    with pytest.raises(export_service_mq.ValidationError):
-        export_service_mq.parse_export_service_message(json.dumps(payload))
-    (event,) = map(json.loads, audit_output.getvalue().splitlines())
-    assert event["action"] == "AUTHENTICATE"
-    assert event["resource_type"] == "export"
-    assert event["resource_id"] == EXPORT_ID
-    assert event["request_id"] == EXPORT_ID
-    assert event["principal"] is None
-    assert event["org_id"] is None
-    assert event["reason"] == ("missing_credentials" if credential == "missing" else "invalid_credentials")
-    assert "untrusted-org" not in audit_output.getvalue()
-
-
-@pytest.mark.parametrize("error", [ValidationError("credential-secret"), RuntimeError("credential-secret")])
-def test_export_parse_failures_do_not_log_credentials(monkeypatch, caplog, error):
-    monkeypatch.setattr(export_service_mq.ExportEventSchema, "load", Mock(side_effect=error))
-
-    with pytest.raises(type(error)) as raised:
-        export_service_mq.parse_export_service_message(json.dumps({"x-rh-identity": "credential-secret"}))
-
-    assert raised.value is error
-    (record,) = (record for record in caplog.records if record.name == export_service_mq.logger.name)
-    assert "credential-secret" not in LogstashFormatterV1().format(record)
-
-
-@pytest.mark.parametrize("case", ["other_app", "other_source", "unrelated_schema"])
-def test_unrelated_export_schema_rejection_is_not_authentication_failure(audit_output, case):
+def export_message_payload():
     payload = export_payload()
     resource = payload["data"]["resource_request"]
     resource["x-rh-identity"] = resource.pop("x_rh_identity")
@@ -478,6 +440,111 @@ def test_unrelated_export_schema_rejection_is_not_authentication_failure(audit_o
             "dataschema": "test",
         }
     )
+    return payload
+
+
+@pytest.mark.parametrize("credential", [None, 123, [], "missing"])
+def test_export_schema_credential_rejection_is_audited(audit_output, credential):
+    payload = export_message_payload()
+    resource = payload["data"]["resource_request"]
+    if credential == "missing":
+        del resource["x-rh-identity"]
+    else:
+        resource["x-rh-identity"] = credential
+    with pytest.raises(export_service_mq.ValidationError):
+        export_service_mq.parse_export_service_message(json.dumps(payload))
+    (event,) = map(json.loads, audit_output.getvalue().splitlines())
+    assert event["action"] == "AUTHENTICATE"
+    assert event["resource_type"] == "export"
+    assert event["resource_id"] == EXPORT_ID
+    assert event["request_id"] == EXPORT_ID
+    assert event["principal"] is None
+    assert event["org_id"] is None
+    assert event["reason"] == ("missing_credentials" if credential == "missing" else "invalid_credentials")
+    assert "untrusted-org" not in audit_output.getvalue()
+
+
+@pytest.mark.parametrize(
+    "case,diagnostic",
+    [
+        ("accepted", "Found host-inventory application export message"),
+        ("invalid_json", "Unable to parse json message from message queue"),
+        ("invalid_schema", "Input validation error while parsing export event message"),
+        ("parser_error", "Error parsing export event message"),
+        ("handler_error", "Error processing host-inventory export message"),
+    ],
+)
+def test_export_consumer_diagnostics_omit_credentials(monkeypatch, caplog, case, diagnostic, otel_provider):
+    credential = "test-credential"
+    payload = export_message_payload()
+    resource = payload["data"]["resource_request"]
+    resource["x-rh-identity"] = credential
+    if case == "invalid_schema":
+        del resource["format"]
+    elif case == "parser_error":
+        monkeypatch.setattr(export_service_mq.ExportEventSchema, "load", Mock(side_effect=RuntimeError(credential)))
+    create_export = Mock(return_value=True)
+    if case == "handler_error":
+        create_export.side_effect = RuntimeError(credential)
+    monkeypatch.setattr(export_service_mq, "create_export", create_export)
+    monkeypatch.setattr(export_service_mq, "inventory_config", Mock())
+    record_error_span = case == "parser_error"
+    monkeypatch.setattr(host_mq, "OTEL_MQ_ENABLED", record_error_span)
+    if record_error_span:
+        provider, exporter = otel_provider()
+        monkeypatch.setattr(host_mq, "tracer", provider.get_tracer(__name__))
+        monkeypatch.setattr(host_mq, "OTEL_MQ_MESSAGE_SPANS_ENABLED", True)
+
+    body = json.dumps(payload)
+    message = Mock(topic=Mock(return_value="exports"), headers=Mock(return_value=None), partition=Mock(return_value=0))
+    message.value.return_value = body[:-1] if case == "invalid_json" else body
+    consumer = export_service_mq.ExportServiceConsumer(Mock(), Mock(), Mock(), Mock())
+    with caplog.at_level(DEBUG, logger="inventory"):
+        consumer._process_message_core(message)
+
+    assert diagnostic in caplog.messages
+    assert create_export.call_count == (1 if case in {"accepted", "handler_error"} else 0)
+    formatter = LogstashFormatterV1()
+    assert all(credential not in formatter.format(record) for record in caplog.records)
+    if record_error_span:
+        (span,) = exporter.get_finished_spans()
+        assert span.status.status_code == StatusCode.ERROR
+        assert span.status.description is None
+        assert not span.events
+
+
+def test_export_batch_span_omits_exception_details(monkeypatch, otel_provider):
+    provider, exporter = otel_provider()
+    monkeypatch.setattr(host_mq, "tracer", provider.get_tracer(__name__))
+    consumer = export_service_mq.ExportServiceConsumer(Mock(), Mock(), Mock(), Mock())
+    failure = RuntimeError("test-error-detail")
+    monkeypatch.setattr(consumer, "_run_batch", Mock(side_effect=failure))
+
+    with pytest.raises(RuntimeError) as raised:
+        consumer._process_batch([Mock(topic=Mock(return_value="exports"))])
+
+    assert raised.value is failure
+    (span,) = exporter.get_finished_spans()
+    assert span.status.status_code == StatusCode.ERROR
+    assert span.status.description is None
+    assert not span.events
+
+
+def test_export_error_preserves_response_detail_and_omits_it_from_logs(caplog):
+    session = Mock()
+    session.post.return_value = SimpleNamespace(status_code=202, text="test-response-detail")
+    detail = "test-error-detail"
+    with caplog.at_level(DEBUG, logger="inventory"):
+        export_service._handle_export_error(detail, 400, "https://export.invalid", session, {}, EXPORT_ID, "json")
+
+    assert json.loads(session.post.call_args.kwargs["data"]) == {"message": detail, "error": 400}
+    assert caplog.messages == [f"Export {EXPORT_ID} failed with status 400", f"Export {EXPORT_ID} accepted (JSON)"]
+
+
+@pytest.mark.parametrize("case", ["other_app", "other_source", "unrelated_schema"])
+def test_unrelated_export_schema_rejection_is_not_authentication_failure(audit_output, case):
+    payload = export_message_payload()
+    resource = payload["data"]["resource_request"]
     if case == "other_app":
         resource["application"] = "another-app"
         del resource["x-rh-identity"]
