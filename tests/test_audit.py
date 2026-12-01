@@ -179,6 +179,7 @@ def test_failure_and_system_actor_support_uuid_or_unknown_resource(audit_output)
     assert success["org_id"] == "org-a"
     assert failure["resource_id"] is None
     assert failure["outcome"] == "failure"
+    assert failure["level"] == "WARNING"
     assert failure["reason"] == "permission_denied"
 
 
