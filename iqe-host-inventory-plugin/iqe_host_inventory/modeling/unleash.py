@@ -16,12 +16,40 @@ from iqe_host_inventory.utils import get_org_id
 logger = logging.getLogger(__name__)
 
 
+class UnavailableUnleashBackend:
+    """Stand-in for ephemeral environments that don't have an Unleash server.
+
+    Mirrors HBI's behavior when it can't reach Unleash: every flag has its fallback value
+    (disabled).
+    """
+
+    def has_flag(self, feature_name: str, *args, **kwargs) -> bool:
+        return False
+
+    def is_enabled(self, feature_name: str, *args, **kwargs) -> bool:
+        return False
+
+
+def _is_unleash_server_configured(application) -> bool:
+    """Check whether the environment provides a usable Unleash server (Clowder `featureFlags`)."""
+    config = application.config.FEATURE_FLAGS.get("backends", {}).get("unleash", {})
+    # Unrendered values can be either None or the string "None"
+    return all(config.get(key) not in (None, "", "None") for key in ("hostname", "port"))
+
+
 @attr.s
 class HBIUnleash(BaseEntity):
     @cached_property
-    def _unleash(self) -> UnleashBackend | ConsoleDotProxyBackend:
+    def _unleash(self) -> UnleashBackend | ConsoleDotProxyBackend | UnavailableUnleashBackend:
         if self.application.config.current_env in ["ephemeral", "clowder_smoke"]:
-            unleash = get_feature_flag_backend("unleash", self.application)
+            if _is_unleash_server_configured(self.application):
+                unleash = get_feature_flag_backend("unleash", self.application)
+            else:
+                logger.warning(
+                    "Unleash server is not available in this environment, "
+                    "all feature flags will use their fallback values (disabled)"
+                )
+                unleash = UnavailableUnleashBackend()
         else:
             unleash = self.application.feature_flag
 
@@ -30,12 +58,17 @@ class HBIUnleash(BaseEntity):
     def toggle_feature_flag(self, flag: str, enable: bool = True):
         """Help function to toggle feature flag.
 
-        Toggling a feature flag is possible only in ephemeral environments.
-        In the stage/prod environment, this function checks the value of the flag.
+        Toggling a feature flag is possible only in ephemeral environments with an Unleash server.
+        In the stage/prod environment (or an ephemeral environment without Unleash),
+        this function checks the value of the flag.
         If it is different from the `enable` parameter, it skips the test.
 
         """
-        if isinstance(self._unleash, UnleashBackend):
+        if isinstance(self._unleash, UnavailableUnleashBackend):
+            if enable:
+                pytest.skip(f"Can't enable '{flag}' feature flag: Unleash is not available.")
+            logger.info(f"'{flag}' feature flag already set to: {enable}.")
+        elif isinstance(self._unleash, UnleashBackend):
             logger.info(f"Switching '{flag}' feature flag to: {enable}")
             if enable:
                 self._unleash.admin.enable_flag(flag)
