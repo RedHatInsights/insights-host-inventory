@@ -123,13 +123,22 @@ transaction's removal from being reported as this process's successful deletion.
 Competing writers wait for the chunk transaction; this adds no per-host SELECT.
 It does not introduce DB/Kafka atomicity or redefine mutable eligibility predicates.
 
-## Groups and workspaces
+## Groups, workspaces, views and staleness
 
 | Operation | Action / resource type / identifier |
 |---|---|
 | Local group create/update/delete | `CREATE`, `UPDATE`, `DELETE` / `group` / group UUID |
 | Membership addition/removal/move | `CREATE` or `DELETE` / `group_membership` / `group_UUID:host_UUID` |
 | Delegated RBAC request | `REQUEST_CREATE`, `REQUEST_UPDATE`, `REQUEST_DELETE` / `workspace_request` / workspace UUID when known |
+| Saved view create/clone/update/delete | `CREATE`, `UPDATE`, `DELETE` / `saved_view` / affected view UUID (new clone UUID for clone) |
+| Set/unset a default view | `SET_DEFAULT` or `DELETE` / `view_preference` / `org_id:user_id` |
+| Custom staleness create/update/delete/reset | `CREATE`, `UPDATE`, `DELETE` / `staleness_policy` / organization ID |
+
+`audit_operation` surrounds the commit owner (`session_guard` exits first), while
+refresh, response serialization, Kafka publication and cache invalidation remain
+outside. These later failures preserve the committed audit success. Rollback
+emits only failures with static reasons. Denials remain at the existing HTTP
+security boundary rather than adding duplicate mutation-denial records.
 
 Group metadata events use this transaction's recorded inserts, deletes and name
 changes; they need no before/after graph queries. Membership records come from
@@ -153,6 +162,21 @@ existing savepoint. Its audit outcome follows the transaction that commits or
 rolls it back, which may belong to a later update or delete in the same batch.
 Updates and deletes record the outcome of their repository transaction.
 Duplicate creates and missing mirrors produce no mutation success.
+
+View events contain identifiers, never names, descriptions or configuration.
+API callers supply the complete validated actor context, including service-account
+identity. Legacy internal repository callers provide org/principal IDs without
+inventing an identity type. Deleting a view locks the parent and deletes preferences with SQL `RETURNING`,
+recording only rows removed by that transaction under the deleting actor. No-op view changes, repeated
+default selections and missing preference deletes produce no mutation event.
+`SET_DEFAULT` represents the atomic conditional upsert; its SQL result determines
+whether a value changed, including concurrent inserts/updates. It does not claim
+a separate CREATE/UPDATE outcome based on an earlier unlocked read.
+
+Staleness uses the organization ID as the stable policy scope. Resetting to
+system defaults logs `DELETE` only when it removes a custom row, including the
+default-equivalent POST/PATCH early-return paths. Policy rows are locked before
+update/delete decisions. Unchanged policies produce no mutation event. Existing staleness API response/timestamp behavior is preserved.
 
 ## Host-app projections
 

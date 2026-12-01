@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterator
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import asdict
 from dataclasses import dataclass
 from dataclasses import replace
@@ -99,6 +101,24 @@ def with_message_audit_trace(context: AuditContext, headers: Mapping[str, str], 
     producer = otel_extract(carrier=headers)
     span = trace.get_current_span(producer).get_span_context()
     return replace(context, trace_id=f"{span.trace_id:032x}" if span.is_valid else None, span_id=None)
+
+
+@contextmanager
+def audit_operation(events: list[AuditEvent]) -> Iterator[None]:
+    """Wrap the commit boundary, outside session_guard; keep post-commit work outside.
+
+    Callers may remove no-ops or replace provisional IDs before leaving the scope.
+    """
+    try:
+        yield
+    except Exception:
+        # SEC-MON-REQ-1 EOI-1/11: failures must not become completed successes.
+        for event in events:
+            event.emit("failure", reason="mutation_failed")
+        raise
+    else:
+        for event in events:
+            event.emit("success")
 
 
 def capture_audit_context(
