@@ -44,9 +44,11 @@ from api.cache import get_system_cache_generation
 from api.cache import set_cached_system
 from api.cache_key import make_system_cache_key
 from api.staleness_query import get_staleness_obj
+from app.audit import AuditContext
 from app.audit import AuditEvent
 from app.audit import capture_audit_context
 from app.audit import log_audit_event
+from app.audit import with_message_audit_trace
 from app.auth.identity import Identity
 from app.auth.identity import IdentityType
 from app.auth.identity import create_mock_identity_with_org_id
@@ -622,6 +624,11 @@ class HBIMessageConsumerBase:
                 committed_at_ns = time.time_ns()
             except Exception as exc:
                 db.session.rollback()
+                # SEC-MON-REQ-1 EOI-1/11: every pending operation rolled back with this batch.
+                for result in self.processed_rows:
+                    if isinstance(result, OperationResult):
+                        for event in result.audit_events:
+                            event.emit("failure", reason="transaction_failed")
                 self._end_all_deferred_spans(error=exc)
                 raise
 
@@ -630,6 +637,9 @@ class HBIMessageConsumerBase:
                     if not isinstance(result, OperationResult):
                         continue
                     result.committed_at_ns = committed_at_ns
+                    # SEC-MON-REQ-1 EOI-1: database success is independent of later Kafka delivery.
+                    for event in result.audit_events:
+                        event.emit("success")
                     if result.application:
                         application = result.application
                         try:
@@ -804,10 +814,31 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
 
 class HostMessageConsumer(HBIMessageConsumerBase):
     _has_upstream_trace = True
+    _audit_system_actor = "ingress-consumer"
+    _audit_skip_noop = False
+    _audit_headers: dict[str, str] | None = None
+
+    def _capture_host_audit_context(self, identity: Identity | None, metadata: dict) -> AuditContext:
+        request_id = metadata.get("request_id")
+        if identity is None:
+            context = capture_audit_context(request_id=request_id)
+        elif self._audit_skip_noop or "b64_identity" not in metadata:
+            # Org-only SP and payload-derived RHSM identities do not authenticate an originator.
+            context = capture_audit_context(
+                system_actor=self._audit_system_actor, org_id=identity.org_id, request_id=request_id
+            )
+        else:
+            context = capture_audit_context(identity, request_id=request_id)
+        if self._audit_headers is not None:
+            context = with_message_audit_trace(
+                context, self._audit_headers, local_span=self._should_emit_message_span()
+            )
+        return context
 
     @metrics.ingress_message_handler_time.time()
     @override
     def handle_message(self, message: str | bytes, headers: list[tuple[str, bytes]] | None = None) -> OperationResult:
+        self._audit_headers = decode_kafka_headers(headers, skip_invalid_utf8=True)
         validated_operation_msg = parse_operation_message(message, HostOperationSchema)
         platform_metadata = validated_operation_msg.get("platform_metadata", {})
 
@@ -835,15 +866,23 @@ class HostMessageConsumer(HBIMessageConsumerBase):
                     host, platform_metadata, validated_operation_msg.get("operation_args", {})
                 )
                 event_type = operation_results_to_event_type(operation_result)
-
-                result = OperationResult(
-                    host_row,
-                    platform_metadata,
-                    get_staleness_obj(identity.org_id),
-                    event_type,
-                    success_logger,
-                )
+                audit_context = self._capture_host_audit_context(identity, platform_metadata)
+                action = "CREATE" if event_type == EventType.created else "UPDATE"
+                event = AuditEvent(action, "host", str(host_row.id), audit_context)
+                try:
+                    result = OperationResult(
+                        host_row, platform_metadata, get_staleness_obj(identity.org_id), event_type, success_logger
+                    )
+                except Exception:
+                    event.emit("failure", reason="result_preparation_failed")
+                    raise
                 result.persisted_host_ids = [host_row.id]
+                if not self._audit_skip_noop or any(
+                    db.session.is_modified(row)
+                    for row in (host_row, host_row.static_system_profile, host_row.dynamic_system_profile)
+                    if row is not None
+                ):
+                    result.audit_events.append(event)
                 return result
 
             except ValidationException as ve:
@@ -903,7 +942,7 @@ class IngressMessageConsumer(HostMessageConsumer):
                     action="AUTHENTICATE",
                     resource_type="host_ingestion",
                     outcome="failure",
-                    context=capture_audit_context(request_id=getattr(threadctx, "request_id", None)),
+                    context=self._capture_host_audit_context(None, platform_metadata),
                     reason="invalid_credentials",
                 )
                 raise
@@ -923,20 +962,32 @@ class IngressMessageConsumer(HostMessageConsumer):
                         resource_type="host",
                         resource_id=input_host.id,
                         outcome="failure",
-                        context=capture_audit_context(identity, request_id=getattr(threadctx, "request_id", None)),
+                        context=self._capture_host_audit_context(identity, platform_metadata),
                         reason="owner_mismatch",
                     )
                     raise
 
             log_add_host_attempt(logger, input_host, sp_fields_to_log, identity)
             processed_hosts = [result.row for result in self.processed_rows if result is not None]
-            host_row, add_result = host_repository.add_host(
-                input_host, identity, operation_args=operation_args, existing_hosts=processed_hosts
-            )
+            host_row = None
+            try:
+                host_row, add_result = host_repository.add_host(
+                    input_host, identity, operation_args=operation_args, existing_hosts=processed_hosts
+                )
 
-            # Set owner_id on the persisted host
-            if identity.identity_type == IdentityType.SYSTEM:
-                _set_owner(host_row, identity)
+                # Set owner_id on the persisted host
+                if identity.identity_type == IdentityType.SYSTEM:
+                    _set_owner(host_row, identity)
+            except Exception:
+                # SEC-MON-REQ-1 EOI-1/11: writes can fail before a deferred result exists.
+                # The generated input UUID may not identify the deduplicated host.
+                AuditEvent(
+                    "INGEST",
+                    "host",
+                    str(host_row.id) if host_row is not None else None,
+                    self._capture_host_audit_context(identity, platform_metadata),
+                ).emit("failure", reason="ingestion_failed")
+                raise
 
             success_logger = partial(log_add_update_host_succeeded, logger, add_result, sp_fields_to_log)
 
@@ -967,6 +1018,9 @@ class IngressMessageConsumer(HostMessageConsumer):
 
 
 class SystemProfileMessageConsumer(HostMessageConsumer):
+    _audit_system_actor = "system-profile-consumer"
+    _audit_skip_noop = True
+
     # Overrides parent: system-profile updates come from rhsm-conduit directly, not from ingress
     _has_upstream_trace = False
 
@@ -993,7 +1047,17 @@ class SystemProfileMessageConsumer(HostMessageConsumer):
             input_host = deserialize_host(host_data, schema=LimitedHostSchema)
             input_host.id = host_data.get("id")
             identity = create_mock_identity_with_org_id(input_host.org_id)
-            output_host, update_result = host_repository.update_system_profile(input_host, identity)
+            try:
+                output_host, update_result = host_repository.update_system_profile(input_host, identity)
+            except Exception:
+                # SEC-MON-REQ-1 EOI-1/11: no fabricated human or unresolved host UUID.
+                AuditEvent(
+                    "UPDATE",
+                    "host",
+                    None,
+                    self._capture_host_audit_context(identity, platform_metadata),
+                ).emit("failure", reason="system_profile_update_failed")
+                raise
             success_logger = partial(log_update_system_profile_success, logger, sp_fields_to_log)
             return output_host, update_result, identity, success_logger
         except ValidationException:
