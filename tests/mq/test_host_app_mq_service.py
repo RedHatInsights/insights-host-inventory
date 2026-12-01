@@ -19,6 +19,8 @@ from app.models.host_app_data import HostAppDataPatch
 from app.models.host_app_data import HostAppDataRemediations
 from app.models.host_app_data import HostAppDataVulnerability
 from app.queue.enums import ConsumerApplication
+from lib import host_app_repository
+from tests.helpers.mq_utils import FakeMessage
 from tests.helpers.test_utils import generate_uuid
 
 # Mapping from app name to (ConsumerApplication enum, DB model class)
@@ -64,6 +66,40 @@ def create_host_app_message(
         "timestamp": timestamp,
         "hosts": [{"id": host_id, "data": data}],
     }
+
+
+@pytest.mark.parametrize("failure", ["out_of_range", "after_write", "all_rejected"])
+def test_host_app_rejection_preserves_healthy_messages_and_offsets(
+    failure, host_app_consumer, db_create_host, mocker, monkeypatch
+):
+    rejected, healthy = db_create_host(), db_create_host()
+    rejected_id, healthy_id = rejected.id, healthy.id
+    data = generate_host_app_data("advisor")
+    rejected_data = data if failure == "after_write" else {**data, "recommendations": 2**40}
+    payloads = [create_host_app_message(rejected.org_id, str(rejected_id), rejected_data)]
+    if failure != "all_rejected":
+        payloads.append(create_host_app_message(healthy.org_id, str(healthy_id), data))
+
+    if failure == "after_write":
+        original_upsert = host_app_repository.upsert_host_app_data
+
+        def upsert(**kwargs):
+            result = original_upsert(**kwargs)
+            if rejected_id in result:
+                raise RuntimeError("projection failed after write")
+            return result
+
+        monkeypatch.setattr(host_app_repository, "upsert_host_app_data", upsert)
+
+    kafka = host_app_consumer.consumer
+    kafka.consume.return_value = [
+        FakeMessage(message=json.dumps(payload), headers=[("application", b"advisor")]) for payload in payloads
+    ]
+    host_app_consumer.event_loop(mocker.Mock(side_effect=[False, True]))
+
+    expected_ids = [] if failure == "all_rejected" else [healthy_id]
+    assert [row.host_id for row in HostAppDataAdvisor.query.all()] == expected_ids
+    kafka.commit.assert_called_once_with(asynchronous=False)
 
 
 class TestHostAppMessageConsumerValidation:

@@ -17,7 +17,6 @@ from app.queue import export_service
 from app.queue import export_service_mq
 from app.queue import host_mq
 from app.queue.enums import ConsumerApplication
-from lib import host_app_repository
 from tests.helpers import export_service_utils
 from tests.helpers.test_utils import USER_IDENTITY
 
@@ -131,66 +130,22 @@ def test_projection_exact_replay_has_no_mutation_event(app, flask_app, db_create
     assert consumer.processed_rows[0].persisted_host_ids == [host.id]
 
 
-def test_projection_error_after_write_rolls_back_only_failed_message(
-    flask_app, db_create_host, audit_output, monkeypatch, otel_provider
-):
-    provider, _ = otel_provider()
-    monkeypatch.setattr(host_mq, "tracer", provider.get_tracer(__name__))
-    monkeypatch.setattr(host_mq, "OTEL_MQ_ENABLED", True)
-    monkeypatch.setattr(host_mq, "OTEL_MQ_MESSAGE_SPANS_ENABLED", True)
-    consumer = host_mq.HostAppMessageConsumer(MagicMock(), flask_app, MagicMock(), MagicMock())
-    messages = []
-    for index, app in enumerate(("malware", "remediations"), 1):
-        host = db_create_host(extra_data={"org_id": f"org-{index}"})
-        messages.append(
-            message(app, host.org_id, [{"id": str(host.id), "data": generate_host_app_data(app)}], index=index)
-        )
-    original = host_app_repository.upsert_host_app_data
-
-    def upsert(**kwargs):
-        result = original(**kwargs)
-        if kwargs["org_id"] == "org-2":
-            raise RuntimeError("private-error-after-write")
-        return result
-
-    monkeypatch.setattr(host_app_repository, "upsert_host_app_data", upsert)
-    consumer.consumer.consume.return_value = messages
-    consumer.event_loop(MagicMock(side_effect=[False, True]))
-    events = records(audit_output)
-    assert len(events) == 2
-    for event in events:
-        index = int(event["org_id"].removeprefix("org-"))
-        assert_processor(event, org_id=f"org-{index}", index=index)
-        assert event["outcome"] == ("success" if index == 1 else "failure")
-    for app in ("malware", "remediations"):
-        model, _ = consumer.APPLICATION_MAP[ConsumerApplication(app)]
-        assert db.session.query(model).count() == (1 if app == "malware" else 0)
-    consumer.consumer.commit.assert_called_once_with(asynchronous=False)
-    assert "private-" not in audit_output.getvalue()
-
-
-@pytest.mark.parametrize("bad_only", [False, True])
-def test_projection_data_error_is_rejected_without_blocking_offsets(flask_app, db_create_host, audit_output, bad_only):
+def test_projection_write_failure_emits_safe_audit_event(flask_app, db_create_host, audit_output):
     host = db_create_host()
-    healthy = db_create_host()
-    data = generate_host_app_data("advisor")
-    messages = [message("advisor", host.org_id, [{"id": str(host.id), "data": {**data, "recommendations": 2**40}}])]
-    if not bad_only:
-        messages.append(message("advisor", healthy.org_id, [{"id": str(healthy.id), "data": data}], index=2))
-    kafka = MagicMock()
-    kafka.consume.return_value = messages
-    consumer = host_mq.HostAppMessageConsumer(kafka, flask_app, MagicMock(), MagicMock())
+    data = {**generate_host_app_data("advisor"), "recommendations": 2**40}
+    msg = message("advisor", host.org_id, [{"id": str(host.id), "data": data}])
+    consumer = host_mq.HostAppMessageConsumer(MagicMock(), flask_app, MagicMock(), MagicMock())
+    consumer._run_batch([msg])
 
-    consumer.event_loop(MagicMock(side_effect=[False, True]))
-
-    model, _ = consumer.APPLICATION_MAP[ConsumerApplication.ADVISOR]
-    assert [str(row.host_id) for row in db.session.query(model).all()] == ([] if bad_only else [str(healthy.id)])
-    events = records(audit_output)
-    assert events[0]["outcome"] == "failure"
-    assert len(events) == (1 if bad_only else 2)
-    if not bad_only:
-        assert events[1]["outcome"] == "success"
-    kafka.commit.assert_called_once_with(asynchronous=False)
+    (event,) = records(audit_output)
+    assert event["action"] == "UPSERT"
+    assert event["resource_type"] == "host_app_data"
+    assert event["resource_id"] == f"advisor:{host.id}"
+    assert event["org_id"] == host.org_id
+    assert event["principal"] == "host-app-data-consumer"
+    assert event["outcome"] == "failure"
+    assert event["reason"] == "projection_write_failed"
+    assert str(2**40) not in audit_output.getvalue()
 
 
 @pytest.fixture

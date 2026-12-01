@@ -74,18 +74,10 @@ after commit. This does not make DB/Kafka effects atomic or delivery exactly onc
 Write/commit failures use static reasons (`mutation_failed`, `transaction_failed`,
 `tag_update_failed`, `delete_failed`, `publication_unavailable`, `ingestion_failed`,
 `system_profile_update_failed`, `result_preparation_failed`). A repository failure
-before host resolution uses a null resource ID rather than the generated candidate
-UUID, which may differ from a deduplicated host. Normalized system-profile errors
-propagate into the message's savepoint. Ingress, system-profile and host-app
-processing flush inside one savepoint per message: a permanent rejection rolls
-back that message, discards its pending result and clears message-derived caches.
-Healthy messages remain eligible for commit, publication and success records.
-Rejected messages are acknowledged when the batch completes, including an entirely
-rejected batch. The existing retryable DB errors still abort/retry the batch;
-connection-level operational errors retain the existing restart behavior.
-Releasing a message savepoint queues its outbox operations for the batch commit. An
-outbox write failure rolls back the whole batch and leaves its offsets uncommitted.
-Workspace handlers retain their own per-message commits and rollbacks.
+before host resolution uses a null resource ID because the candidate UUID can
+differ from the deduplicated host. Ingress, system-profile and host-app successes
+are recorded after the database batch commits. Workspace events follow each
+handler's commit.
 SIEM queries for ingestion failures must include `action=INGEST`; a rejection
 before resolving a host cannot reliably be labeled `CREATE` or `UPDATE`.
 For tags, a failed host's unflushed
@@ -195,8 +187,8 @@ Remediations. The actor is the known `host-app-data-consumer` with type `SystemA
 The application header identifies the projection kind; it is not presented as an
 authenticated producer identity. Tenant scope comes from the validated message.
 Each changed row carries an immutable context until the common DB batch commits.
-Batch rollback produces failures for the queued operations. A permanent write
-error rolls back the failed message at its savepoint and preserves healthy messages.
+Batch rollback produces failures for the queued operations. A rejected message
+records a failure using its captured context.
 
 Conditional SQL upserts return only changed row IDs for auditing. Successfully
 processed IDs remain separate for existing completion metrics, including exact

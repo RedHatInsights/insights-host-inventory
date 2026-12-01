@@ -771,7 +771,7 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
             event = AuditEvent("CREATE", "group", str(workspace["id"]), audit_context)
             events = [event]
             # Workspace update/delete already own per-message commits. CREATE must
-            # use the same boundary so a later rollback cannot relabel committed work.
+            # use the same boundary so later messages cannot commit or roll back this create.
             with audit_operation(events), session_guard(db.session, close=False):
                 try:
                     with db.session.begin_nested():

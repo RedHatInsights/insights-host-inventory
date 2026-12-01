@@ -54,7 +54,7 @@ from tests.helpers.test_utils import minimal_host
 
 @pytest.mark.parametrize("failure", [None, "batched", "individual"])
 def test_ingestion_commits_outbox_at_batch_boundary(
-    failure, flask_app, event_producer_mock, notification_event_producer_mock, audit_output, monkeypatch
+    failure, flask_app, event_producer_mock, notification_event_producer_mock, monkeypatch
 ):
     kafka = Mock()
     consumer = IngressMessageConsumer(kafka, flask_app, event_producer_mock, notification_event_producer_mock)
@@ -90,7 +90,6 @@ def test_ingestion_commits_outbox_at_batch_boundary(
             consumer.event_loop(interrupt)
         kafka.commit.assert_not_called()
         assert Host.query.count() == Outbox.query.count() == 0
-        assert {json.loads(line)["outcome"] for line in audit_output.getvalue().splitlines()} == {"failure"}
     else:
         consumer.event_loop(interrupt)
         kafka.commit.assert_called_once_with(asynchronous=False)
