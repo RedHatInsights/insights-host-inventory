@@ -178,11 +178,14 @@ system defaults logs `DELETE` only when it removes a custom row, including the
 default-equivalent POST/PATCH early-return paths. Policy rows are locked before
 update/delete decisions. Unchanged policies produce no mutation event. Existing staleness API response/timestamp behavior is preserved.
 
-## Host-app projections
+## Host-app projections and export processing
 
 | Operation | Action / resource type / identifier |
 |---|---|
 | Changed host-app projection | `UPSERT` / `host_app_data` / `application:host_UUID` |
+| Export-service accepts an upload | `EXPORT_UPLOAD` / `export` / export request UUID |
+| Export-service acknowledges duplicate delivery | `EXPORT_REPLAY` / `export` / export request UUID |
+| Export processing fails | `EXPORT` / `export` / export request UUID when validated |
 
 Projection coverage includes Advisor, Vulnerability, Patch, Compliance, Malware and
 Remediations. The actor is the known `host-app-data-consumer` with type `SystemActor`.
@@ -200,6 +203,30 @@ per-host data records `invalid_host_data` or `host_data_validation_failed`. Inva
 envelopes/headers use null resource IDs and untrusted tenant scope remains null.
 Only static failure reasons are added; projection values and validation details
 are excluded from audit output.
+
+An `EXPORT_UPLOAD` success records acceptance of the upload request. Export
+readiness is tracked by export-service. An `EXPORT_REPLAY` success with reason
+`already_processed` records acknowledgment of duplicate delivery. Export-service
+returns the same duplicate acknowledgment for completed and failed exports, so
+the original outcome is unknown from this event.
+An accepted error-notification request never becomes an export success. Query,
+streaming, serialization, header/credential setup, transport and response failures
+produce one safe result, and the HTTP session closes on all processing exits.
+Later DB/Kafka-offset processing errors do not relabel an already accepted upload.
+
+Export attribution uses the validated requesting user/service identity and the
+export request UUID for correlation. Identifiable HBI schema rejections also emit
+failure: valid credentials establish actor/tenant; invalid credentials emit an
+actorless `AUTHENTICATE` event. Other applications/sources are not labeled as HBI
+exports. Denial records remain single events with `permission_denied`.
+
+`with_message_audit_trace` uses the configured OTel propagator and retains the original producer trace ID when no local
+message span exists, including disabled MQ tracing, and clears unrelated ambient
+batch traces when the producer context is missing/invalid. Export field values,
+files, filters, OAuth/PSK credentials and raw error text are not recorded. Per-host
+protected-read applicability is tracked in [Phase 1 (RHINENG-33798)](https://issues.redhat.com/browse/RHINENG-33798);
+downstream readiness and delivery evidence are tracked in
+[Phase 3 (RHINENG-33800)](https://issues.redhat.com/browse/RHINENG-33800).
 
 ## Event fields
 
