@@ -35,6 +35,7 @@ please see the
 - [Container builds](#container-builds)
 - [Metrics](#metrics)
 - [Documentation](#documentation)
+    - [Security audit logging](#security-audit-logging)
 - [Release process](#release-process)
     - [Pull request](#1-pull-request)
     - [Latest image and smoke tests](#2-latest-image-and-smoke-tests)
@@ -641,6 +642,12 @@ a [Prometheus Pushgateway](https://github.com/prometheus/pushgateway/) at `PROME
 The source of the [HBI documentation](https://url.corp.redhat.com/hbi) is located in the [docs/ folder](docs/). Any change to service behavior must also be reflected in the documentation to keep it up to date.
 
 New files added to the folder will be accessible on the InScope HBI page, but renaming existing files can break direct links.
+
+### Security audit logging
+
+The default logging configuration emits SEC-MON-REQ-1 events as JSON lines on stdout
+under `inventory.audit`. For covered operations, event fields, and commit and rollback
+timing, see the [HBI audit logging guide](docs/security-audit-logging.md).
 
 ## Release process
 
