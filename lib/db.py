@@ -91,11 +91,12 @@ def workspace_channel(operation: str) -> str:
 
 
 def pg_listen(cursor, channel: str) -> None:
-    cursor.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel)))
+    # LISTEN cannot take bind parameters; the channel is quoted via sql.Identifier, not string-concatenated.
+    cursor.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel)))  # nosemgrep
 
 
 def pg_unlisten(cursor, channel: str) -> None:
-    cursor.execute(sql.SQL("UNLISTEN {}").format(sql.Identifier(channel)))
+    cursor.execute(sql.SQL("UNLISTEN {}").format(sql.Identifier(channel)))  # nosemgrep
 
 
 def pg_notify(cursor, channel: str, payload: str) -> None:

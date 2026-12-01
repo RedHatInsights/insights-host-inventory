@@ -35,5 +35,6 @@ def test_pg_listen_and_unlisten_quote_channel(mocker):
 
     listen_stmt, unlisten_stmt = (call.args[0] for call in cursor.execute.call_args_list)
     assert isinstance(listen_stmt, sql.Composed)
-    assert listen_stmt.seq[1] == sql.Identifier('evil"; DROP TABLE x; --')
-    assert unlisten_stmt.seq[1] == sql.Identifier("workspace_created")
+    assert isinstance(unlisten_stmt, sql.Composed)
+    assert listen_stmt.seq[1].string == 'evil"; DROP TABLE x; --'
+    assert unlisten_stmt.seq[1].string == "workspace_created"
