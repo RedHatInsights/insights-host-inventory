@@ -78,15 +78,14 @@ class TestHandleExportResponse:
         _handle_export_response(make_response(HTTPStatus.ACCEPTED, "payload delivered"), uuid4(), "json")
 
     @pytest.mark.parametrize(
-        "status_code",
-        [HTTPStatus.BAD_REQUEST, HTTPStatus.CONFLICT, HTTPStatus.INTERNAL_SERVER_ERROR],
+        "status_code,body",
+        [
+            (HTTPStatus.GONE, "this resource has already been processed"),
+            (HTTPStatus.BAD_REQUEST, '{"detail": "this resource has already been processed", "status": 400}'),
+        ],
     )
-    def test_already_processed_does_not_raise(self, status_code):
-        resp = make_response(
-            status_code,
-            '{"detail": "this resource has already been processed", "status": 400}',
-        )
-        _handle_export_response(resp, uuid4(), "csv")
+    def test_already_processed_does_not_raise(self, status_code, body):
+        assert _handle_export_response(make_response(status_code, body), uuid4(), "csv") == "already_processed"
 
     def test_other_400_still_raises(self):
         resp = make_response(HTTPStatus.BAD_REQUEST, '{"detail": "some other error"}')

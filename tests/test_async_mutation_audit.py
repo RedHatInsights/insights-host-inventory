@@ -235,10 +235,12 @@ def test_export_results_are_distinct(kind, fmt, export_env, audit_output, monkey
     payload["data"]["resource_request"]["format"] = fmt
     if kind == "duplicate":
         session.post.side_effect = None
-        session.post.return_value = export_service_utils.make_response(400, "This resource has already been processed")
+        session.post.return_value = export_service_utils.make_response(410, "this resource has already been processed")
     elif kind == "rejected":
         session.post.side_effect = None
-        session.post.return_value = export_service_utils.make_response(500, "private-server-error")
+        session.post.return_value = export_service_utils.make_response(
+            503, '{"detail": "this resource has already been processed", "trace": "private-server-error"}'
+        )
     elif kind == "network":
         session.post.side_effect = ConnectionError("private-network-error")
     elif kind == "stream":

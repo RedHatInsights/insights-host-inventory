@@ -83,6 +83,8 @@ Healthy messages remain eligible for commit, publication and success records.
 Rejected messages are acknowledged when the batch completes, including an entirely
 rejected batch. The existing retryable DB errors still abort/retry the batch;
 connection-level operational errors retain the existing restart behavior.
+Releasing a savepoint queues its outbox operations for the outer commit. An
+outbox write failure rolls back the whole batch and leaves its offsets uncommitted.
 Workspace handlers retain their own per-message commits and rollbacks.
 SIEM queries for ingestion failures must include `action=INGEST`; a rejection
 before resolving a host cannot reliably be labeled `CREATE` or `UPDATE`.
@@ -147,9 +149,12 @@ the rows this transaction deletes (SQL `RETURNING`/affected-row results) and the
 associations it inserts, rather than observing another actor's before/after
 state. Opposite changes within one transaction cancel; savepoint retries discard
 their rolled-back records. Newly observed external workspace mirrors are not
-claimed as locally created groups. Local automatic ungrouped-group creation is
-recorded by the transaction that inserts it. Failed group operations identify
-the attempted group scope with reason `group_mutation_failed`.
+claimed as locally created groups. Group transactions record any local ungrouped
+group they insert. During ingestion, the event identifies the host when the
+operation assigns it to the default group or creates that group locally under
+`BYPASS_KESSEL`. With Kessel enabled, the workspace consumer records creation
+of the ungrouped group. Failed group operations identify the attempted group
+scope with reason `group_mutation_failed`.
 
 A successful `workspace_request` event means the RBAC call returned successfully;
 it does not assert that the HBI mirror or later host changes committed. Errors
@@ -182,7 +187,7 @@ update/delete decisions. Unchanged policies produce no mutation event. Existing 
 |---|---|
 | Changed host-app projection | `UPSERT` / `host_app_data` / `application:host_UUID` |
 | Export-service accepts an upload | `EXPORT_UPLOAD` / `export` / export request UUID |
-| Export-service acknowledges an existing result | `EXPORT_REPLAY` / `export` / export request UUID |
+| Export-service acknowledges duplicate delivery | `EXPORT_REPLAY` / `export` / export request UUID |
 | Export processing fails | `EXPORT` / `export` / export request UUID when validated |
 
 Projection coverage includes Advisor, Vulnerability, Patch, Compliance, Malware and
@@ -190,8 +195,8 @@ Remediations. The actor is the known `host-app-data-consumer` with type `SystemA
 The application header identifies the projection kind; it is not presented as an
 authenticated producer identity. Tenant scope comes from the validated message.
 Each changed row carries an immutable context until the common DB batch commits.
-Rollback produces failures for the queued operations, and write errors before a
-result exists abort the batch rather than committing partial work.
+Batch rollback produces failures for the queued operations. A permanent write
+error rolls back the failed message at its savepoint and preserves healthy messages.
 
 Conditional SQL upserts return only changed row IDs for auditing. Successfully
 processed IDs remain separate for existing completion metrics, including exact
@@ -202,9 +207,11 @@ envelopes/headers use null resource IDs and untrusted tenant scope remains null.
 Only static failure reasons are added; projection values and validation details
 are excluded from audit output.
 
-An export success means that export-service accepted the upload request. It does
-not establish final downloadable-file readiness. A legacy duplicate acknowledgement
-uses `EXPORT_REPLAY` with `already_processed`, rather than claiming a new upload.
+An `EXPORT_UPLOAD` success records acceptance of the upload request. Export
+readiness is tracked by export-service. An `EXPORT_REPLAY` success with reason
+`already_processed` records acknowledgment of duplicate delivery. Export-service
+returns the same duplicate acknowledgment for completed and failed exports, so
+the original outcome is unknown from this event.
 An accepted error-notification request never becomes an export success. Query,
 streaming, serialization, header/credential setup, transport and response failures
 produce one safe result, and the HTTP session closes on all processing exits.

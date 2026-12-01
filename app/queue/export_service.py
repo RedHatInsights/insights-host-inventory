@@ -680,6 +680,7 @@ def create_export(
                 )
                 result = _handle_export_response(response, exportUUID, exportFormat)
                 if result == "already_processed":
+                    # The acknowledgement is identical for completed and failed exports.
                     audit.record("EXPORT_REPLAY", "success", "already_processed")
                 else:
                     audit.record("EXPORT_UPLOAD", "success")
@@ -738,6 +739,26 @@ def _handle_export_error(
         logger.exception(f"Failed to report export error to export-service for export {exportUUID}")
 
 
+def _is_export_replay(response: Response) -> bool:
+    if response.status_code not in (HTTPStatus.GONE, HTTPStatus.BAD_REQUEST):
+        return False
+
+    duplicate = "this resource has already been processed"
+    body = (response.text or "").strip()
+    if body.lower() == duplicate:
+        return True
+
+    # Keep support for the legacy 400 problem-detail response.
+    if response.status_code == HTTPStatus.BAD_REQUEST:
+        try:
+            problem = json.loads(body)
+        except ValueError:
+            return False
+        if isinstance(problem, dict) and isinstance(detail := problem.get("detail"), str):
+            return detail.strip().lower() == duplicate
+    return False
+
+
 def _handle_export_response(
     response: Response, exportUUID: UUID, exportFormat: str
 ) -> Literal["accepted", "already_processed"]:
@@ -745,8 +766,8 @@ def _handle_export_response(
         if response.text != "":
             logger.info(f"{response.text} for export ID {str(exportUUID)} in {exportFormat.upper()} format")
         return "accepted"
-    elif "already been processed" in (response.text or "").lower():
-        logger.warning(f"Export {exportUUID} was already processed (duplicate delivery); treating as success")
+    elif _is_export_replay(response):
+        logger.warning("Export-service acknowledged replay of export %s", exportUUID)
         return "already_processed"
     else:
         raise InventoryException(detail=response.text)

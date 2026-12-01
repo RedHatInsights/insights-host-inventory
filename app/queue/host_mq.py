@@ -495,7 +495,7 @@ class HBIMessageConsumerBase:
                     result.otel_context = otel_context_api.get_current()
                     result.otel_span = span
                 if self._isolate_message_writes:
-                    # Flush before releasing the savepoint, including normalized rows/outbox state.
+                    # Flush inside the savepoint. The outer commit writes the queued outbox events.
                     db.session.flush()
                 metrics.consumed_message_size.observe(len(str(msg).encode("utf-8")))
                 self.success_metric.inc()
@@ -1217,7 +1217,7 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
         try:
             persisted_ids = self._upsert_hosts(model_class, application, org_id, valid_hosts_list, changed_ids)
         except Exception:
-            # SEC-MON-REQ-1 EOI-1/11: errors before a deferred result must abort the DB batch.
+            # SEC-MON-REQ-1 EOI-1/11: the consumer rolls back this message's writes.
             for row in valid_hosts_list:
                 AuditEvent("UPSERT", "host_app_data", f"{application.value}:{row['host_id']}", context).emit(
                     "failure", reason="projection_write_failed"
