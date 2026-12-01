@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from pytest_mock import MockFixture
 
+from app.exceptions import InvalidMessageIdentity
 from app.exceptions import ValidationException
 from app.models import Host
 from app.queue.host_mq import IngressMessageConsumer
@@ -415,7 +416,7 @@ def _make_validation_error_identities() -> list[Any]:
     """Invalid identity variants that raise ValidationException."""
     variants: list[Any] = []
 
-    # blank org_id (empty string — differs from missing org_id which raises KeyError)
+    # An empty org_id reaches identity validation.
     for base_id, base_name in [
         (SYSTEM_IDENTITY, "system"),
         (USER_IDENTITY, "user"),
@@ -580,7 +581,7 @@ def test_create_host_identity_missing_org_id(
     message = wrap_message(host.data(), "add_host", metadata)
     consumer = _make_consumer(mocker, mock_notification_event_producer)
 
-    with pytest.raises(KeyError):
+    with pytest.raises(InvalidMessageIdentity):
         consumer.handle_message(json.dumps(message))
     mock_notification_event_producer.write_event.assert_not_called()
     _assert_host_not_in_db(SYSTEM_IDENTITY["org_id"], host.subscription_manager_id)
@@ -605,7 +606,7 @@ def test_create_host_unwrapped_empty_identity(mocker: MockFixture, has_owner_id:
     message = wrap_message(host.data(), "add_host", metadata)
     consumer = _make_consumer(mocker, mock_notification_event_producer)
 
-    with pytest.raises(TypeError):
+    with pytest.raises(InvalidMessageIdentity):
         consumer.handle_message(json.dumps(message))
     mock_notification_event_producer.write_event.assert_not_called()
     _assert_host_not_in_db(SYSTEM_IDENTITY["org_id"], host.subscription_manager_id)

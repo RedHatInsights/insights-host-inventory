@@ -118,7 +118,8 @@ def test_error_emits_span_when_disabled(otel_spans, consumer, monkeypatch):
     monkeypatch.setattr("app.queue.host_mq.OTEL_MQ_SLOW_MESSAGE_MS", 0)
     consumer._handler.side_effect = ValueError("boom")
 
-    consumer._process_single_message(FakeMessage())
+    with pytest.raises(ValueError, match="boom"):
+        consumer._process_single_message(FakeMessage())
 
     spans = otel_spans.get_finished_spans()
     assert len(spans) == 1
@@ -179,7 +180,8 @@ def test_no_spans_when_mq_tracing_disabled(otel_spans, consumer, monkeypatch):
     monkeypatch.setattr("app.queue.host_mq.OTEL_MQ_SLOW_MESSAGE_MS", 30)
     consumer._handler.side_effect = ValueError("boom")
 
-    consumer._process_single_message(FakeMessage())
+    with pytest.raises(ValueError, match="boom"):
+        consumer._process_single_message(FakeMessage())
 
     assert len(otel_spans.get_finished_spans()) == 0
 
@@ -221,7 +223,8 @@ def test_error_span_includes_org_id_from_threadctx(otel_spans, consumer, monkeyp
 
     consumer._handler.side_effect = raise_with_threadctx
 
-    consumer._process_single_message(FakeMessage())
+    with pytest.raises(ValueError, match="boom"):
+        consumer._process_single_message(FakeMessage())
 
     spans = otel_spans.get_finished_spans()
     assert len(spans) == 1

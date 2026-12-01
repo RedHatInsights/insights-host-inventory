@@ -15,6 +15,7 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.exceptions import ValidationException
 from app.models import Group
 from app.models import Host
 from app.models import db
@@ -50,7 +51,7 @@ def test_partial_profile_update_rolls_back_one_message(
         if host.id == rejected_id and host in db.session:
             host.display_name = "uncommitted name"
             host.static_system_profile.number_of_cpus = 99
-            raise RuntimeError("normalized update failed")
+            raise ValidationException("invalid normalized update")
         return original_update(host, data)
 
     monkeypatch.setattr(Host, "_add_or_update_normalized_system_profiles", update_profile)
@@ -100,7 +101,7 @@ def test_workspace_create_survives_later_batch_rollback(
     return_value=None,
     side_effect=(
         None,
-        KeyError("blah"),
+        ValidationException("malformed host data"),
         None,
     ),
 )
@@ -117,6 +118,47 @@ def test_event_loop_exception_handling(handle_message_mock, mocker, event_produc
     consumer.event_loop(mocker.Mock(side_effect=(False, False, False, True)))
 
     assert handle_message_mock.call_count == 3
+    assert fake_consumer.commit.call_count == 3
+
+
+@pytest.mark.parametrize(
+    "failure", [TimeoutError("RBAC unavailable"), json.JSONDecodeError("invalid response", "", 0)]
+)
+def test_event_loop_leaves_offsets_uncommitted_on_unexpected_failure(failure, mocker, event_producer, flask_app):
+    kafka = mocker.Mock()
+    kafka.consume.return_value = [FakeMessage()]
+    consumer = IngressMessageConsumer(kafka, flask_app, event_producer, mocker.Mock())
+    mocker.patch.object(consumer, "handle_message", side_effect=failure)
+
+    with pytest.raises(type(failure)):
+        consumer.event_loop(mocker.Mock(side_effect=[False, True]))
+
+    kafka.commit.assert_not_called()
+
+
+def test_event_loop_acknowledges_malformed_kafka_json(mocker, event_producer, flask_app):
+    kafka = mocker.Mock()
+    kafka.consume.return_value = [FakeMessage(message="{")]
+    consumer = IngressMessageConsumer(kafka, flask_app, event_producer, mocker.Mock())
+
+    consumer.event_loop(mocker.Mock(side_effect=[False, True]))
+
+    kafka.commit.assert_called_once_with(asynchronous=False)
+
+
+def test_event_loop_counts_handler_database_retry_once(mocker, event_producer, flask_app):
+    kafka = mocker.Mock()
+    kafka.consume.return_value = [FakeMessage()]
+    consumer = IngressMessageConsumer(kafka, flask_app, event_producer, mocker.Mock())
+    handler = mocker.patch.object(consumer, "handle_message", side_effect=[InvalidRequestError("retry"), None])
+    failures = mocker.patch("app.queue.host_mq.metrics.ingress_message_handler_failure.inc")
+
+    consumer.event_loop(mocker.Mock(side_effect=[False, True]))
+
+    assert handler.call_count == 2
+    kafka.consume.assert_called_once()
+    kafka.commit.assert_called_once_with(asynchronous=False)
+    failures.assert_called_once()
 
 
 @mock.patch.object(IngressMessageConsumer, "handle_message", return_value=None, side_effect=None)
