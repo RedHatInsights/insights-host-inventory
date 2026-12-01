@@ -544,10 +544,18 @@ def test_staleness_delete_locks_its_target(flask_client, db_create_staleness_cul
 
 
 @pytest.mark.parametrize(
-    "message_spans,failure", [(True, None), (False, None), (True, "create_commit"), (True, "final_commit")]
+    "message_spans,operations,failure",
+    [
+        (True, ("create",), None),
+        (False, ("create", "update"), None),
+        (True, ("create", "update"), "workspace_commit"),
+        (True, ("create", "update"), "batch_commit"),
+        (True, ("create", "create"), "batch_commit"),
+    ],
 )
 def test_workspace_commits_preserve_actual_outcomes(
     message_spans,
+    operations,
     failure,
     flask_app,
     event_producer_mock,
@@ -563,9 +571,11 @@ def test_workspace_commits_preserve_actual_outcomes(
     consumer = host_mq.WorkspaceMessageConsumer(
         MagicMock(), flask_app, event_producer_mock, notification_event_producer_mock
     )
-    group_id = generate_uuid()
     messages = []
-    for index, operation in enumerate(("create", "update"), 1):
+    group_ids = []
+    for index, operation in enumerate(operations, 1):
+        group_id = generate_uuid() if operation == "create" else group_ids[-1]
+        group_ids.append(group_id)
         msg = MagicMock()
         msg.value.return_value = json.dumps(
             generate_kessel_workspace_message(operation, group_id, f"workspace-{index}")
@@ -578,27 +588,31 @@ def test_workspace_commits_preserve_actual_outcomes(
         messages.append(msg)
     original = type(db.session()).commit
     commits = 0
+    batch_commit = 2 if "update" in operations else 1
 
     def commit(session):
         nonlocal commits
         if not session.in_nested_transaction():
             commits += 1
-            if (failure == "create_commit" and commits == 1) or (failure == "final_commit" and commits == 3):
+            if commits == 1:
+                assert records(audit_output) == []
+            if (failure == "workspace_commit" and commits == 1) or (
+                failure == "batch_commit" and commits == batch_commit
+            ):
                 raise RuntimeError("private-workspace-commit-error")
         original(session)
 
     monkeypatch.setattr(type(db.session()), "commit", commit)
     monkeypatch.setattr(consumer, "post_process_rows", lambda: None)
-    if failure:
+    if failure == "batch_commit":
         with pytest.raises(RuntimeError, match="private-workspace-commit-error"):
             consumer._run_batch(messages)
     else:
         consumer._run_batch(messages)
     events = records(audit_output)
-    assert len(events) == (1 if failure == "create_commit" else 2)
-    assert [event["outcome"] for event in events] == (
-        ["failure"] if failure == "create_commit" else ["success", "success"]
-    )
+    rolled_back = failure == "workspace_commit" or (failure == "batch_commit" and batch_commit == 1)
+    assert [event["outcome"] for event in events] == ["failure" if rolled_back else "success"] * len(operations)
+    assert commits == batch_commit
     for index, event in enumerate(events, 1):
         assert event["principal"] == "workspace-consumer"
         assert event["principal_type"] == "SystemActor"
@@ -606,6 +620,7 @@ def test_workspace_commits_preserve_actual_outcomes(
         assert event["request_id"] == f"request-{index}"
         assert event["trace_id"] == f"{index:032x}"
         assert bool(event["span_id"]) == message_spans
-        assert event["resource_id"] == group_id
-    assert (db.session.get(Group, UUID(group_id)) is None) == (failure == "create_commit")
-    assert consumer.consumer.commit.called == (failure is None)
+        assert event["resource_id"] == group_ids[index - 1]
+    for group_id in set(group_ids):
+        assert (db.session.get(Group, UUID(group_id)) is None) == rolled_back
+    assert consumer.consumer.commit.called == (failure != "batch_commit")

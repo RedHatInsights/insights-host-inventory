@@ -14,8 +14,6 @@ are created when:
   - groups (group_id)
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy import event
@@ -44,19 +42,11 @@ OUTBOX_TRIGGER_FIELDS = {
 }
 
 
-@contextmanager
-def outbox_message_savepoint(session: Session) -> Iterator[None]:
-    """Isolate a Kafka message and defer its outbox writes to the batch commit."""
-    session.info["message_outbox_ops"] = {}
-    try:
-        with session.begin_nested():
-            yield
-    finally:
-        session.info.pop("message_outbox_ops", None)
-
-
-def _get_pending_ops(session: Session) -> list[tuple[str, str, str]]:
-    return session.info.setdefault("pending_ops", [])
+def _get_pending_ops(session):
+    """Get or create pending outbox operations list for a session."""
+    if "pending_ops" not in session.info:
+        session.info["pending_ops"] = []
+    return session.info["pending_ops"]
 
 
 def _extract_group_ids(groups_list: list[Any] | tuple[Any, ...] | MutableList | None) -> set[str]:
@@ -160,18 +150,14 @@ def _get_session_for_instance(instance, connection):
     return object_session(instance) or Session(bind=connection)
 
 
-def _track_operation(session: Session, event_type: str, host_id: str, org_id: str) -> None:
-    """Track each operation once in the current message savepoint or session."""
-    message_ops = session.info.get("message_outbox_ops")
-    savepoint = session.get_nested_transaction()
-    if message_ops is not None and savepoint is not None:
-        ops = message_ops.setdefault(savepoint, [])
-    else:
-        ops = _get_pending_ops(session)
-    operation = (event_type, host_id, org_id)
-    if operation not in ops:
-        ops.append(operation)
+def _track_operation(session, event_type: str, host_id: str, org_id: str):
+    """Helper to track an outbox operation, avoiding duplicates."""
+    ops = _get_pending_ops(session)
+    if not any(op[0] == event_type and op[1] == host_id and op[2] == org_id for op in ops):
+        ops.append((event_type, host_id, org_id))
         logger.debug(f"Tracked {event_type} for host {host_id} in org {org_id}")
+        return True
+    return False
 
 
 # Event handler callback: registered with SQLAlchemy, not called directly
@@ -320,19 +306,32 @@ def _process_outbox_ops_batched(session, ops):
             raise OutboxSaveException(f"Unexpected error in batch outbox write: {str(e)}") from e
 
 
-def _collect_pending_ops_for_session(session: Session) -> list[tuple[str, str, str]]:
-    """Return the pending operations owned by this session."""
+def _collect_pending_ops_for_session(session):
+    """
+    Collect pending ops for the CURRENT session only.
+
+    This ensures that we only process outbox entries for hosts that were
+    modified in the same session that's about to commit, preventing session
+    mismatch issues where Session A tries to write outbox entries for hosts
+    created/updated in Session B.
+    """
     return session.info.get("pending_ops", [])
 
 
 # Event handler callback: registered with SQLAlchemy, not called directly
 @event.listens_for(Session, "before_commit", propagate=True)
-def _process_pending_outbox_ops_before_commit(session: Session) -> None:
-    """Write the outbox in the same transaction as the host changes."""
-    # SQLAlchemy also calls before_commit on release. Kafka batches write once.
-    if "message_outbox_ops" in session.info and session.in_nested_transaction():
-        return
+def _process_pending_outbox_ops_before_commit(session):
+    """
+    Process pending outbox operations before commit.
 
+    CRITICAL: Only processes operations for the CURRENT session to ensure
+    that outbox writes and host/group writes happen in the same transaction.
+
+    This prevents:
+    - Session A writing outbox entries for hosts created in Session B
+    - Orphan outbox entries if Session B rolls back
+    - Missing outbox entries if Session A rolls back
+    """
     ops_to_process = _collect_pending_ops_for_session(session)
 
     if ops_to_process:
@@ -342,6 +341,7 @@ def _process_pending_outbox_ops_before_commit(session: Session) -> None:
                 _process_outbox_ops_batched(session, ops_to_process)
             else:
                 _process_outbox_ops_list(session, ops_to_process)
+            # Clear the current session's ops after processing
             session.info.pop("pending_ops", None)
         except Exception as e:
             logger.error(f"Error processing outbox ops in before_commit: {e}", exc_info=True)
@@ -351,35 +351,26 @@ def _process_pending_outbox_ops_before_commit(session: Session) -> None:
 
 # Event handler callback: registered with SQLAlchemy, not called directly
 @event.listens_for(Session, "after_commit", propagate=True)
-def _finish_pending_outbox_ops_after_commit(session: Session) -> None:
-    """Promote queued message operations when their savepoint releases."""
-    message_ops = session.info.get("message_outbox_ops")
-    savepoint = session.get_nested_transaction()
-    if message_ops is not None and savepoint is not None:
-        if ops := message_ops.pop(savepoint, []):
-            parent = savepoint.parent
-            if parent is not None and parent.nested:
-                pending = message_ops.setdefault(parent, [])
-            else:
-                pending = _get_pending_ops(session)
-            pending.extend(operation for operation in ops if operation not in pending)
-        return
-
-    if ops_remaining := _collect_pending_ops_for_session(session):
+def _clear_pending_outbox_ops_after_commit(session):
+    """Clear pending outbox operations after commit."""
+    # Check for any remaining unprocessed ops for THIS session only
+    # (added during commit's flush, after before_commit)
+    # Note: We CANNOT process these here because the session is in 'committed' state
+    # and no further SQL can be emitted. These operations were tracked too late.
+    if ops_remaining := session.info.get("pending_ops", []):
         logger.warning(
             f"Found {len(ops_remaining)} outbox ops for session that were tracked during commit's flush. "
             "These operations were tracked too late to be processed. "
             "This typically happens when hosts are modified without an explicit flush before commit."
         )
 
+    # Clear remaining ops for this session
     session.info.pop("pending_ops", None)
 
 
+# Event handler callback: registered with SQLAlchemy, not called directly
 @event.listens_for(Session, "after_rollback", propagate=True)
-def _clear_pending_outbox_ops_after_rollback(session: Session) -> None:
-    message_ops = session.info.get("message_outbox_ops")
-    savepoint = session.get_nested_transaction()
-    if message_ops is not None and savepoint is not None:
-        message_ops.pop(savepoint, None)
-    else:
-        session.info.pop("pending_ops", None)
+def _clear_pending_outbox_ops_after_rollback(session):  # noqa: ARG001
+    """Clear pending outbox operations after rollback to prevent memory leaks."""
+    # Data is automatically cleaned up when session is garbage collected
+    session.info.pop("pending_ops", None)

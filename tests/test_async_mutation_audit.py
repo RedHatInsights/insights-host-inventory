@@ -146,6 +146,7 @@ def test_projection_write_failure_emits_safe_audit_event(flask_app, db_create_ho
     assert event["outcome"] == "failure"
     assert event["reason"] == "projection_write_failed"
     assert str(2**40) not in audit_output.getvalue()
+    consumer.consumer.commit.assert_not_called()
 
 
 @pytest.fixture

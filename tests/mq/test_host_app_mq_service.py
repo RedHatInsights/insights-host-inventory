@@ -10,7 +10,6 @@ from datagen_utils import HOST_APP_SAMPLE_DATA
 from datagen_utils import generate_host_app_data
 from marshmallow import ValidationError
 
-from app.exceptions import InputFormatException
 from app.exceptions import ValidationException
 from app.models import db
 from app.models.host_app_data import HostAppDataAdvisor
@@ -20,8 +19,6 @@ from app.models.host_app_data import HostAppDataPatch
 from app.models.host_app_data import HostAppDataRemediations
 from app.models.host_app_data import HostAppDataVulnerability
 from app.queue.enums import ConsumerApplication
-from lib import host_app_repository
-from tests.helpers.mq_utils import FakeMessage
 from tests.helpers.test_utils import generate_uuid
 
 # Mapping from app name to (ConsumerApplication enum, DB model class)
@@ -67,66 +64,6 @@ def create_host_app_message(
         "timestamp": timestamp,
         "hosts": [{"id": host_id, "data": data}],
     }
-
-
-@pytest.mark.parametrize("all_rejected", [False, True])
-def test_host_app_rejection_preserves_healthy_messages_and_offsets(
-    all_rejected, host_app_consumer, db_create_host, mocker
-):
-    rejected, healthy = db_create_host(), db_create_host()
-    rejected_id, healthy_id = rejected.id, healthy.id
-    data = generate_host_app_data("advisor")
-    rejected_data = {**data, "recommendations": 2**40}
-    payloads = [create_host_app_message(rejected.org_id, str(rejected_id), rejected_data)]
-    if not all_rejected:
-        payloads.append(create_host_app_message(healthy.org_id, str(healthy_id), data))
-
-    kafka = host_app_consumer.consumer
-    kafka.consume.return_value = [
-        FakeMessage(message=json.dumps(payload), headers=[("application", b"advisor")]) for payload in payloads
-    ]
-    host_app_consumer.event_loop(mocker.Mock(side_effect=[False, True]))
-
-    expected_ids = [] if all_rejected else [healthy_id]
-    assert [row.host_id for row in HostAppDataAdvisor.query.all()] == expected_ids
-    kafka.commit.assert_called_once_with(asynchronous=False)
-
-
-@pytest.mark.parametrize("stage", ["validation", "write"])
-def test_unexpected_host_app_failure_rolls_back_batch(stage, host_app_consumer, db_create_host, mocker):
-    healthy, failed = db_create_host(), db_create_host()
-    failed_id = failed.id
-    data = generate_host_app_data("advisor")
-    payloads = [
-        create_host_app_message(healthy.org_id, str(healthy.id), data),
-        create_host_app_message(failed.org_id, str(failed_id), data),
-    ]
-    error = RuntimeError("projection failed")
-
-    if stage == "validation":
-        _, schema_class = host_app_consumer.APPLICATION_MAP[ConsumerApplication.ADVISOR]
-        load = schema_class.load
-        mocker.patch.object(schema_class, "load", autospec=True, side_effect=[load(schema_class(), data), error])
-    else:
-        original_upsert = host_app_repository.upsert_host_app_data
-
-        def upsert(**kwargs):
-            result = original_upsert(**kwargs)
-            if failed_id in result:
-                raise error
-            return result
-
-        mocker.patch.object(host_app_repository, "upsert_host_app_data", side_effect=upsert)
-
-    kafka = host_app_consumer.consumer
-    kafka.consume.return_value = [
-        FakeMessage(message=json.dumps(payload), headers=[("application", b"advisor")]) for payload in payloads
-    ]
-    with pytest.raises(RuntimeError, match="projection failed"):
-        host_app_consumer.event_loop(mocker.Mock(side_effect=[False, True]))
-
-    assert HostAppDataAdvisor.query.count() == 0
-    kafka.commit.assert_not_called()
 
 
 class TestHostAppMessageConsumerValidation:
@@ -317,7 +254,7 @@ class TestHostAppMessageConsumerMetrics:
         raw = raw.replace("test-org", "test-org-\ud800")
 
         headers = [("application", b"advisor"), ("request_id", generate_uuid().encode("utf-8"))]
-        with pytest.raises(InputFormatException, match="Invalid Unicode"):
+        with pytest.raises(UnicodeEncodeError):
             host_app_consumer.handle_message(raw, headers=headers)
 
         mock_metrics.host_app_data_failure.labels.assert_called_with(application="advisor", reason="invalid")

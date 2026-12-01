@@ -13,7 +13,6 @@ from sqlalchemy.exc import OperationalError
 
 from app.auth.identity import Identity
 from app.auth.identity import create_mock_identity_with_org_id
-from app.exceptions import InputFormatException
 from app.queue.events import EventType
 from app.queue.host_mq import IngressMessageConsumer
 from lib.host_repository import AddHostResult
@@ -35,7 +34,7 @@ def test_handle_message_failure_invalid_json_message(mocker, ingress_message_con
     mock_event_producer = mocker.Mock()
     mock_notification_event_producer = mocker.Mock()
 
-    with pytest.raises(InputFormatException, match="Invalid Kafka JSON"):
+    with pytest.raises(json.decoder.JSONDecodeError):
         ingress_message_consumer_mock.handle_message(invalid_message)
 
     mock_event_producer.assert_not_called()
@@ -245,7 +244,7 @@ def test_handle_message_failure_invalid_surrogates(mocker, display_name, ingress
 
     invalid_message = f'{{"operation": "", "data": {{"display_name": "hello{display_name}"}}}}'
 
-    with pytest.raises(InputFormatException, match="Invalid Unicode"):
+    with pytest.raises(UnicodeError):
         ingress_message_consumer_mock.handle_message(invalid_message)
 
     add_host.assert_not_called()

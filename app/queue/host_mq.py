@@ -32,15 +32,13 @@ from opentelemetry.propagate import extract as otel_extract
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.trace import SpanKind
 from opentelemetry.trace import StatusCode
-from psycopg2.errors import InvalidTextRepresentation
-from psycopg2.errors import NumericValueOutOfRange
-from psycopg2.errors import StringDataRightTruncation
 from psycopg2.errors import UniqueViolation
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
-from sqlalchemy.exc import DataError
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from api.cache import delete_cached_system
@@ -51,7 +49,6 @@ from api.cache_key import make_system_cache_key
 from api.staleness_query import get_staleness_obj
 from app.audit import AuditContext
 from app.audit import AuditEvent
-from app.audit import audit_operation
 from app.audit import capture_audit_context
 from app.audit import log_audit_event
 from app.audit import with_message_audit_trace
@@ -60,9 +57,6 @@ from app.auth.identity import IdentityType
 from app.auth.identity import create_mock_identity_with_org_id
 from app.common import inventory_config
 from app.config import DEFAULT_INSIGHTS_ID
-from app.exceptions import HostInputError
-from app.exceptions import InputFormatException
-from app.exceptions import InvalidMessageIdentity
 from app.exceptions import InventoryException
 from app.exceptions import OutboxSaveException
 from app.exceptions import ValidationException
@@ -115,12 +109,10 @@ from lib import host_repository
 from lib.db import is_deadlock_error
 from lib.db import no_expire_on_commit
 from lib.db import raw_db_connection
-from lib.db import session_guard
 from lib.feature_flags import FLAG_HBI_DEDUP_IGNORE_INSIGHTS_ID
 from lib.feature_flags import FLAG_INVENTORY_REJECT_RHSM_PAYLOADS
 from lib.feature_flags import get_flag_value
 from lib.group_repository import UngroupedGroupCache
-from lib.host_outbox_events import outbox_message_savepoint
 from lib.host_repository import host_exists
 from lib.host_repository import insights_id_owner_has_multiple_hosts
 from utils.system_profile_log import extract_host_dict_sp_to_log
@@ -273,17 +265,8 @@ class OperationResult:
                 )
 
 
-def _is_message_input_error(exc: Exception) -> bool:
-    if isinstance(exc, DataError):
-        return isinstance(exc.orig, (InvalidTextRepresentation, NumericValueOutOfRange, StringDataRightTruncation))
-    return isinstance(
-        exc, (InputFormatException, HostInputError, InvalidMessageIdentity, ValidationException, ValidationError)
-    )
-
-
 class HBIMessageConsumerBase:
     _has_upstream_trace: ClassVar[bool] = False
-    _isolate_message_writes: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -381,11 +364,8 @@ class HBIMessageConsumerBase:
 
         Returns None if no valid context is found in the message headers.
         """
-        trace_headers = [(key, value) for key, value in msg.headers() or [] if key in ("traceparent", "tracestate")]
-        try:
-            carrier = decode_kafka_headers(trace_headers)
-        except InputFormatException:
-            return None
+        decoded = decode_kafka_headers(msg.headers())
+        carrier = {k: v for k, v in decoded.items() if k in ("traceparent", "tracestate")}
 
         if not carrier:
             return None
@@ -436,9 +416,8 @@ class HBIMessageConsumerBase:
         if OTEL_MQ_ENABLED:
             self._producer_ctx = self._extract_producer_context(msg)
 
-        token = None
+        token = self._process_message_core(msg)
         try:
-            token = self._process_message_core(msg)
             db.session.flush()
         finally:
             if token:
@@ -502,25 +481,19 @@ class HBIMessageConsumerBase:
         initialize_thread_local_storage(None)
         span, token = self._start_deferred_message_span(msg)
         start_ns = None if span else time.time_ns()
-        result = None
         try:
-            # Workspace handlers own their commits; batched host writes own a savepoint.
-            with outbox_message_savepoint(db.session()) if self._isolate_message_writes else nullcontext():
-                result = self.handle_message(msg.value(), headers=msg.headers())
-                self._enrich_span_from_threadctx(span)
-                if isinstance(result, OperationResult):
-                    result.request_id = getattr(threadctx, "request_id", None)
-                    result.org_id = getattr(threadctx, "org_id", None)
-                    result.otel_context = otel_context_api.get_current()
-                    result.otel_span = span
-                if self._isolate_message_writes:
-                    # Flush inside the savepoint. The outer commit writes the queued outbox events.
-                    db.session.flush()
-                metrics.consumed_message_size.observe(len(str(msg).encode("utf-8")))
-                self.success_metric.inc()
+            result = self.handle_message(msg.value(), headers=msg.headers())
+            self._enrich_span_from_threadctx(span)
+            if isinstance(result, OperationResult):
+                result.request_id = getattr(threadctx, "request_id", None)
+                result.org_id = getattr(threadctx, "org_id", None)
+                result.otel_context = otel_context_api.get_current()
+                result.otel_span = span
             self.processed_rows.append(result)
+            metrics.consumed_message_size.observe(len(str(msg).encode("utf-8")))
+            self.success_metric.inc()
         except OperationalError as oe:
-            self._record_processing_error(span, msg, start_ns or 0, oe, result)
+            self._record_processing_error(span, msg, start_ns or 0, oe)
             if span:
                 self._enrich_span_from_threadctx(span)
                 span.end()
@@ -532,35 +505,22 @@ class HBIMessageConsumerBase:
             logger.error(f"Could not access DB {str(oe)}")
             sys.exit(3)
         except Exception as exc:
-            self._record_processing_error(span, msg, start_ns or 0, exc, result)
+            self._record_processing_error(span, msg, start_ns or 0, exc)
             if span:
                 self._enrich_span_from_threadctx(span)
                 span.end()
             if token:
                 otel_context_api.detach(token)
-            logger.exception("Unable to process message", extra={"incoming_message": msg.value()})
-            if isinstance(exc, (InvalidRequestError, StaleDataError, IntegrityError, UniqueViolation)):
-                raise  # The event loop counts the failed attempt before retrying.
             self.failure_metric.inc()
-            if not _is_message_input_error(exc):
-                raise  # The batch must roll back and leave Kafka offsets available for replay.
-            self.processed_rows.append(None)
+            logger.exception("Unable to process message", extra={"incoming_message": msg.value()})
         else:
             if span is None and OTEL_MQ_SLOW_MESSAGE_MS > 0:
                 self._emit_slow_message_span(msg, start_ns or 0, time.time_ns())
             return token
         return None
 
-    def _record_processing_error(
-        self, span, msg: Message, start_ns: int, exc: Exception, result: OperationResult | None = None
-    ) -> None:
+    def _record_processing_error(self, span, msg: Message, start_ns: int, exc: Exception) -> None:
         """Record error on live span or emit retroactive error span."""
-        if self._isolate_message_writes:
-            StalenessCache.clear()
-            UngroupedGroupCache.clear()
-        if isinstance(result, OperationResult):
-            for event in result.audit_events:
-                event.emit("failure", reason="transaction_failed")
         if span is not None:
             self._mark_span_error(span, exc)
         else:
@@ -765,6 +725,32 @@ class HBIMessageConsumerBase:
 
 
 class WorkspaceMessageConsumer(HBIMessageConsumerBase):
+    @override
+    def _run_batch(self, valid_messages: list) -> None:
+        session = db.session()
+
+        def finish_creates(session: Session, *, committed: bool) -> None:
+            if session.in_nested_transaction():
+                return
+            # A later update or delete may commit pending creates before the batch ends.
+            for result in self.processed_rows:
+                if isinstance(result, OperationResult):
+                    for audit_event in result.audit_events:
+                        audit_event.emit(
+                            "success" if committed else "failure", reason=None if committed else "transaction_failed"
+                        )
+                    result.audit_events.clear()
+
+        after_commit = partial(finish_creates, committed=True)
+        after_rollback = partial(finish_creates, committed=False)
+        sqlalchemy_event.listen(session, "after_commit", after_commit)
+        sqlalchemy_event.listen(session, "after_rollback", after_rollback)
+        try:
+            super()._run_batch(valid_messages)
+        finally:
+            sqlalchemy_event.remove(session, "after_commit", after_commit)
+            sqlalchemy_event.remove(session, "after_rollback", after_rollback)
+
     @metrics.ingress_message_handler_time.time()
     @override
     def handle_message(
@@ -788,32 +774,29 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
 
         if operation == "create":
             event = AuditEvent("CREATE", "group", str(workspace["id"]), audit_context)
-            events = [event]
-            # Workspace update/delete already own per-message commits. CREATE must
-            # use the same boundary so later messages cannot commit or roll back this create.
-            with audit_operation(events), session_guard(db.session, close=False):
-                try:
-                    with db.session.begin_nested():
-                        group = group_repository.add_group(
-                            group_name=workspace["name"],
-                            org_id=org_id,
-                            account=identity.account_number,
-                            group_id=workspace["id"],
-                            ungrouped=(validated_operation_msg["workspace"]["type"] == "ungrouped-hosts"),
-                            created_on=workspace.get("created"),
-                            modified_on=workspace.get("modified"),
-                        )
-                except IntegrityError, UniqueViolation:
-                    events.clear()  # Idempotent duplicate; no committed mutation.
-                    logger.warning(f"Group with ID {workspace['id']} already exists; skipping creation")
-                    return None
-            return OperationResult(
-                group,
-                None,
-                None,
-                EventType.created,
-                partial(log_create_group_via_mq, logger, workspace["id"]),
+            try:
+                with db.session.begin_nested():
+                    group = group_repository.add_group(
+                        group_name=workspace["name"],
+                        org_id=org_id,
+                        account=identity.account_number,
+                        group_id=workspace["id"],
+                        ungrouped=(validated_operation_msg["workspace"]["type"] == "ungrouped-hosts"),
+                        created_on=workspace.get("created"),
+                        modified_on=workspace.get("modified"),
+                    )
+            except IntegrityError, UniqueViolation:
+                logger.warning(f"Group with ID {workspace['id']} already exists; skipping creation")
+                return None
+            except Exception:
+                event.emit("failure", reason="mutation_failed")
+                raise
+
+            result = OperationResult(
+                group, None, None, EventType.created, partial(log_create_group_via_mq, logger, workspace["id"])
             )
+            result.audit_events.append(event)
+            return result
 
         elif operation == "update":
             group_to_update = group_repository.get_group_by_id_from_db(str(workspace["id"]), org_id)
@@ -870,7 +853,6 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
 
 class HostMessageConsumer(HBIMessageConsumerBase):
     _has_upstream_trace = True
-    _isolate_message_writes = True
     _audit_system_actor = "ingress-consumer"
     _audit_skip_noop = False
     _audit_headers: dict[str, str] | None = None
@@ -993,7 +975,7 @@ class IngressMessageConsumer(HostMessageConsumer):
         try:
             try:
                 identity = _get_identity(host_data, platform_metadata)
-            except (ValidationException, ValueError, KeyError, TypeError, AttributeError) as exc:
+            except ValidationException, ValueError, KeyError, TypeError, AttributeError:
                 # SEC-MON-REQ-1 EOI-7: rejected message identity is not a verified actor.
                 log_audit_event(
                     action="AUTHENTICATE",
@@ -1002,9 +984,7 @@ class IngressMessageConsumer(HostMessageConsumer):
                     context=self._capture_host_audit_context(None, platform_metadata),
                     reason="invalid_credentials",
                 )
-                if isinstance(exc, ValidationException):
-                    raise
-                raise InvalidMessageIdentity("Invalid identity in host message") from exc
+                raise
             input_host = deserialize_host(host_data)
 
             # New hosts don't have an id, so create one
@@ -1138,8 +1118,6 @@ class SystemProfileMessageConsumer(HostMessageConsumer):
 
 
 class HostAppMessageConsumer(HBIMessageConsumerBase):
-    _isolate_message_writes = True
-
     """Consumer for host application data from downstream services (Advisor, Vulnerability, Patch, etc.)."""
 
     _has_upstream_trace = True
@@ -1319,7 +1297,7 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
                 metrics.host_app_data_failure.labels(
                     application=application, reason="unexpected_data_validation_error"
                 ).inc()
-                raise
+                continue
 
             # Prepare row for upsert
             row_data = {
@@ -1552,12 +1530,12 @@ def parse_operation_message(
 
         try:
             parsed_message = _sanitize_json_object_for_postgres(parsed_message)
-        except UnicodeEncodeError as exc:
+        except UnicodeEncodeError:
             logger.exception(
                 "Invalid Unicode sequence in message from message queue", extra={"incoming_message": message}
             )
             _inc_parsing_failure(parsing_failure_metric, "invalid", application)
-            raise InputFormatException("Invalid Unicode sequence in Kafka message") from exc
+            raise
 
         try:
             parsed_operation = schema().load(parsed_message)

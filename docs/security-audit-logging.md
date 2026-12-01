@@ -76,8 +76,9 @@ Write/commit failures use static reasons (`mutation_failed`, `transaction_failed
 `system_profile_update_failed`, `result_preparation_failed`). A repository failure
 before host resolution uses a null resource ID because the candidate UUID can
 differ from the deduplicated host. Ingress, system-profile and host-app successes
-are recorded after the database batch commits. Workspace events follow each
-handler's commit.
+are recorded after the database batch commits. An audit failure from a message
+handler describes the failed attempt. A caught handler error can leave partial
+writes that commit with the batch under the existing Kafka error handling.
 SIEM queries for ingestion failures must include `action=INGEST`; a rejection
 before resolving a host cannot reliably be labeled `CREATE` or `UPDATE`.
 For tags, a failed host's unflushed
@@ -152,11 +153,11 @@ A successful `workspace_request` event means the RBAC call returned successfully
 it does not assert that the HBI mirror or later host changes committed. Errors
 use `workspace_request_failed`; create requests without an ID fail with null ID.
 Workspace messages identify the known `workspace-consumer` system actor, with
-their tenant and available request/producer trace context. Create/update/delete
-each own a local per-message commit. This makes partial batches truthful: an
-earlier commit stays successful if a later message or final batch commit fails.
-Duplicate creates and missing mirrors produce no mutation success. These changes
-do not make RBAC, HBI, Kafka notifications or offset commits atomic.
+their tenant and available request/producer trace context. A create uses the
+existing savepoint. Its audit outcome follows the transaction that commits or
+rolls it back, which may belong to a later update or delete in the same batch.
+Updates and deletes record the outcome of their repository transaction.
+Duplicate creates and missing mirrors produce no mutation success.
 
 View events contain identifiers, never names, descriptions or configuration.
 API callers supply the complete validated actor context, including service-account
