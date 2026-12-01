@@ -14,13 +14,14 @@ are created when:
   - groups (group_id)
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy import inspect
 from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Session
-from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.orm import object_session
 
 from app.exceptions import OutboxSaveException
@@ -41,6 +42,21 @@ OUTBOX_TRIGGER_FIELDS = {
     "ansible_host",
     "groups",
 }
+
+
+@contextmanager
+def outbox_message_savepoint(session: Session) -> Iterator[None]:
+    """Isolate a Kafka message and defer its outbox writes to the batch commit."""
+    session.info["message_outbox_ops"] = {}
+    try:
+        with session.begin_nested():
+            yield
+    finally:
+        session.info.pop("message_outbox_ops", None)
+
+
+def _get_pending_ops(session: Session) -> list[tuple[str, str, str]]:
+    return session.info.setdefault("pending_ops", [])
 
 
 def _extract_group_ids(groups_list: list[Any] | tuple[Any, ...] | MutableList | None) -> set[str]:
@@ -145,15 +161,16 @@ def _get_session_for_instance(instance, connection):
 
 
 def _track_operation(session: Session, event_type: str, host_id: str, org_id: str) -> None:
-    """Track each operation once in its owning transaction or savepoint."""
-    transaction = session.get_nested_transaction() or session.get_transaction()
-    if transaction is None:
-        return
-
-    ops = session.info.setdefault("pending_ops", {}).setdefault(transaction, {})
+    """Track each operation once in the current message savepoint or session."""
+    message_ops = session.info.get("message_outbox_ops")
+    savepoint = session.get_nested_transaction()
+    if message_ops is not None and savepoint is not None:
+        ops = message_ops.setdefault(savepoint, [])
+    else:
+        ops = _get_pending_ops(session)
     operation = (event_type, host_id, org_id)
     if operation not in ops:
-        ops[operation] = None
+        ops.append(operation)
         logger.debug(f"Tracked {event_type} for host {host_id} in org {org_id}")
 
 
@@ -304,16 +321,16 @@ def _process_outbox_ops_batched(session, ops):
 
 
 def _collect_pending_ops_for_session(session: Session) -> list[tuple[str, str, str]]:
-    """Return the pending operations owned by this session's outer transaction."""
-    return list(session.info.get("pending_ops", {}).get(session.get_transaction(), ()))
+    """Return the pending operations owned by this session."""
+    return session.info.get("pending_ops", [])
 
 
 # Event handler callback: registered with SQLAlchemy, not called directly
 @event.listens_for(Session, "before_commit", propagate=True)
 def _process_pending_outbox_ops_before_commit(session: Session) -> None:
-    """Write the outbox in the same outer transaction as the host changes."""
-    # SQLAlchemy also calls before_commit when releasing a savepoint.
-    if session.in_nested_transaction():
+    """Write the outbox in the same transaction as the host changes."""
+    # SQLAlchemy also calls before_commit on release. Kafka batches write once.
+    if "message_outbox_ops" in session.info and session.in_nested_transaction():
         return
 
     ops_to_process = _collect_pending_ops_for_session(session)
@@ -335,11 +352,17 @@ def _process_pending_outbox_ops_before_commit(session: Session) -> None:
 # Event handler callback: registered with SQLAlchemy, not called directly
 @event.listens_for(Session, "after_commit", propagate=True)
 def _finish_pending_outbox_ops_after_commit(session: Session) -> None:
-    """Merge a released savepoint's operations into its parent for outer commit."""
-    if (savepoint := session.get_nested_transaction()) is not None:
-        pending_ops = session.info.get("pending_ops", {})
-        if ops := pending_ops.get(savepoint):
-            pending_ops.setdefault(savepoint.parent, {}).update(ops)
+    """Promote queued message operations when their savepoint releases."""
+    message_ops = session.info.get("message_outbox_ops")
+    savepoint = session.get_nested_transaction()
+    if message_ops is not None and savepoint is not None:
+        if ops := message_ops.pop(savepoint, []):
+            parent = savepoint.parent
+            if parent is not None and parent.nested:
+                pending = message_ops.setdefault(parent, [])
+            else:
+                pending = _get_pending_ops(session)
+            pending.extend(operation for operation in ops if operation not in pending)
         return
 
     if ops_remaining := _collect_pending_ops_for_session(session):
@@ -349,11 +372,14 @@ def _finish_pending_outbox_ops_after_commit(session: Session) -> None:
             "This typically happens when hosts are modified without an explicit flush before commit."
         )
 
+    session.info.pop("pending_ops", None)
 
-# A rollback reaches this hook without merging the transaction's operations.
-@event.listens_for(Session, "after_transaction_end", propagate=True)
-def _clear_finished_outbox_ops(session: Session, transaction: SessionTransaction) -> None:
-    if pending_ops := session.info.get("pending_ops"):
-        pending_ops.pop(transaction, None)
-        if not pending_ops:
-            session.info.pop("pending_ops", None)
+
+@event.listens_for(Session, "after_rollback", propagate=True)
+def _clear_pending_outbox_ops_after_rollback(session: Session) -> None:
+    message_ops = session.info.get("message_outbox_ops")
+    savepoint = session.get_nested_transaction()
+    if message_ops is not None and savepoint is not None:
+        message_ops.pop(savepoint, None)
+    else:
+        session.info.pop("pending_ops", None)

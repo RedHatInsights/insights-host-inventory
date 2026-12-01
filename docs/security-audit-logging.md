@@ -83,7 +83,7 @@ Healthy messages remain eligible for commit, publication and success records.
 Rejected messages are acknowledged when the batch completes, including an entirely
 rejected batch. The existing retryable DB errors still abort/retry the batch;
 connection-level operational errors retain the existing restart behavior.
-Releasing a savepoint queues its outbox operations for the outer commit. An
+Releasing a message savepoint queues its outbox operations for the batch commit. An
 outbox write failure rolls back the whole batch and leaves its offsets uncommitted.
 Workspace handlers retain their own per-message commits and rollbacks.
 SIEM queries for ingestion failures must include `action=INGEST`; a rejection

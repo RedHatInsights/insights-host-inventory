@@ -113,6 +113,7 @@ from lib.feature_flags import FLAG_HBI_DEDUP_IGNORE_INSIGHTS_ID
 from lib.feature_flags import FLAG_INVENTORY_REJECT_RHSM_PAYLOADS
 from lib.feature_flags import get_flag_value
 from lib.group_repository import UngroupedGroupCache
+from lib.host_outbox_events import outbox_message_savepoint
 from lib.host_repository import host_exists
 from lib.host_repository import insights_id_owner_has_multiple_hosts
 from utils.system_profile_log import extract_host_dict_sp_to_log
@@ -486,7 +487,7 @@ class HBIMessageConsumerBase:
         result = None
         try:
             # Workspace handlers own their commits; batched host writes own a savepoint.
-            with db.session.begin_nested() if self._isolate_message_writes else nullcontext():
+            with outbox_message_savepoint(db.session()) if self._isolate_message_writes else nullcontext():
                 result = self.handle_message(msg.value(), headers=msg.headers())
                 self._enrich_span_from_threadctx(span)
                 if isinstance(result, OperationResult):

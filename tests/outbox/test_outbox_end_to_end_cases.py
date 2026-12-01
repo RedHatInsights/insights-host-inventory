@@ -33,7 +33,6 @@ from app.queue.host_mq import IngressMessageConsumer
 from app.queue.host_mq import WorkspaceMessageConsumer
 from lib import host_outbox_events
 from lib.host_outbox_events import _collect_pending_ops_for_session
-from lib.host_outbox_events import _track_operation
 from lib.outbox_repository import _create_update_event_payload
 from lib.outbox_repository import remove_event_from_outbox
 from lib.outbox_repository import write_event_to_outbox
@@ -102,6 +101,22 @@ def test_ingestion_commits_outbox_at_batch_boundary(
     writer.assert_called_once()
     if use_batches:
         assert len(writer.call_args.args[0]) == 2
+
+
+@pytest.mark.parametrize("use_batches", [False, True])
+def test_existing_savepoints_still_write_outbox_on_release(use_batches, db_create_host, monkeypatch):
+    host = db_create_host()
+    host_id = str(host.id)
+    monkeypatch.setattr(host_outbox_events, "OUTBOX_USE_BATCHED_QUERIES", use_batches)
+
+    with capture_outbox_calls("lib.outbox_repository.write_event_to_outbox", passthrough=True) as calls:
+        for index in (1, 2):
+            with db.session.begin_nested():
+                host.ansible_host = f"savepoint-{index}"
+                db.session.flush()
+            assert [call["host_id"] for call in calls] == [host_id] * index
+        db.session.commit()
+        assert len(calls) == 2
 
 
 class TestOutboxE2ECases:
@@ -1698,15 +1713,17 @@ class TestOutboxE2ECases:
         # Verify sessions are different
         assert session_a.hash_key != session_b.hash_key, "Sessions must have different IDs"
 
-        # Simulate ops being tracked in both sessions.
+        # Simulate ops being tracked in both sessions using session.info
         org_a = str(uuid.uuid4())
         org_b = str(uuid.uuid4())
-        session_a.begin()
-        session_b.begin()
-        _track_operation(session_a, "created", str(uuid.uuid4()), org_a)
-        _track_operation(session_a, "updated", str(uuid.uuid4()), org_a)
-        _track_operation(session_b, "created", str(uuid.uuid4()), org_b)
-        _track_operation(session_b, "delete", str(uuid.uuid4()), org_b)
+        session_a.info["pending_ops"] = [
+            ("created", str(uuid.uuid4()), org_a),
+            ("updated", str(uuid.uuid4()), org_a),
+        ]
+        session_b.info["pending_ops"] = [
+            ("created", str(uuid.uuid4()), org_b),
+            ("deleted", str(uuid.uuid4()), org_b),
+        ]
 
         # Test: session_a should only get its own ops
         ops_a = _collect_pending_ops_for_session(session_a)
@@ -1718,7 +1735,7 @@ class TestOutboxE2ECases:
         ops_b = _collect_pending_ops_for_session(session_b)
         assert len(ops_b) == 2, f"Session B should have 2 ops, got {len(ops_b)}"
         assert ops_b[0][0] == "created", "First op should be 'created'"
-        assert ops_b[1][0] == "delete", "Second op should be 'delete'"
+        assert ops_b[1][0] == "deleted", "Second op should be 'deleted'"
 
         # Critical test: Verify no cross-session contamination
         session_a_host_ids = {op[1] for op in ops_a}
