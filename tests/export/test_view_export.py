@@ -1232,7 +1232,7 @@ class TestSerializeHostRowForExport:
 class TestTagColumnExport:
     _TAGS = {
         "insights-client": {"env": ["prod"]},
-        "null": {"owner": ["alice", "bob", "alice"], "flag": []},
+        "null": {"owner": ["alice", "bob", "alice"], "flag": [], "owner/team": ["core"]},
         "ns1": {"owner": ["carol"]},
     }
 
@@ -1245,6 +1245,8 @@ class TestTagColumnExport:
             ("tag:flag", None),
             ("tag:insights-client/missing", None),
             ("tag:other-ns/env", None),
+            # Un-namespaced key containing "/": matched by whole identity, like the frontend.
+            ("tag:owner/team", "core"),
         ],
     )
     def test_tag_column_values(self, column_key, expected):
@@ -1253,6 +1255,16 @@ class TestTagColumnExport:
         )
 
         assert result[column_key] == expected
+
+    def test_identity_shared_by_namespaced_and_slash_key_tags_is_merged(self):
+        """The frontend groups by the identity string, so both tags land in one column."""
+        tags = {"owner": {"team": ["a"]}, "null": {"owner/team": ["b", "a"]}}
+
+        result = serialize_host_row_for_export(
+            _export_row(tags=tags), staleness={}, fields=["host_id", "tag:owner/team"]
+        )
+
+        assert result["tag:owner/team"] == "a, b"
 
     def test_host_without_tags(self):
         result = serialize_host_row_for_export(_export_row(tags=None), staleness={}, fields=["host_id", "tag:owner"])
