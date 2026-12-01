@@ -78,7 +78,7 @@ Write/commit failures use static reasons (`mutation_failed`, `transaction_failed
 `tag_update_failed`, `delete_failed`, `publication_unavailable`, `ingestion_failed`,
 `system_profile_update_failed`, `result_preparation_failed`). A repository failure
 before host resolution uses a null resource ID because the candidate UUID can
-differ from the deduplicated host. Ingress and system-profile successes
+differ from the deduplicated host. Ingress, system-profile and host-app successes
 are recorded after the existing Kafka database batch commits. A failure record
 from a message handler describes the failed attempt. The existing Kafka error
 handling can commit partial writes from a failed attempt with the rest of the
@@ -122,6 +122,29 @@ the grouped RBAC queries and retains ORM deletion/outbox hooks. It prevents anot
 transaction's removal from being reported as this process's successful deletion.
 Competing writers wait for the chunk transaction; this adds no per-host SELECT.
 It does not introduce DB/Kafka atomicity or redefine mutable eligibility predicates.
+
+## Host-app projections
+
+| Operation | Action / resource type / identifier |
+|---|---|
+| Changed host-app projection | `UPSERT` / `host_app_data` / `application:host_UUID` |
+
+Projection coverage includes Advisor, Vulnerability, Patch, Compliance, Malware and
+Remediations. The actor is the known `host-app-data-consumer` with type `SystemActor`.
+The application header identifies the projection kind; it is not presented as an
+authenticated producer identity. Tenant scope comes from the validated message.
+Each changed row carries an immutable context until the common DB batch commits.
+Batch rollback produces failures for the queued operations. A rejected message
+records a failure using its captured context.
+
+Conditional SQL upserts return only changed row IDs for auditing. Successfully
+processed IDs remain separate for existing completion metrics, including exact
+replays. An identical payload/timestamp produces no mutation event; a new report
+timestamp is a persisted update. FK fallback skips record `host_not_found`; invalid
+per-host data records `invalid_host_data` or `host_data_validation_failed`. Invalid
+envelopes/headers use null resource IDs and untrusted tenant scope remains null.
+Only static failure reasons are added; projection values and validation details
+are excluded from audit output.
 
 ## Event fields
 

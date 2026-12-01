@@ -1,12 +1,146 @@
 """Async audit records follow actual database and receiver outcomes."""
 
+import json
+from unittest.mock import MagicMock
+from uuid import uuid4
+
 import pytest
+from datagen_utils import generate_host_app_data
 from opentelemetry import propagate
 from opentelemetry.propagators.composite import CompositePropagator
 
 from app import audit
+from app.models import db
+from app.queue import host_mq
+from app.queue.enums import ConsumerApplication
 
 pytestmark = pytest.mark.usefixtures("restore_thread_context")
+
+APPLICATIONS = ("advisor", "vulnerability", "patch", "compliance", "malware", "remediations")
+INVALID_FIELD = {
+    "advisor": "recommendations",
+    "vulnerability": "total_cves",
+    "patch": "advisories_rhsa_applicable",
+    "compliance": "policies",
+    "malware": "last_matches",
+    "remediations": "remediations_plans",
+}
+
+
+def records(output):
+    return [json.loads(line) for line in output.getvalue().splitlines()]
+
+
+def message(app, org_id, hosts, *, index=1):
+    msg = MagicMock()
+    msg.value.return_value = json.dumps({"org_id": org_id, "timestamp": "2026-11-19T10:00:00Z", "hosts": hosts})
+    msg.headers.return_value = [
+        ("application", app.encode()),
+        ("request_id", f"request-{index}".encode()),
+        ("traceparent", f"00-{index:032x}-{index:016x}-00".encode()),
+    ]
+    msg.topic.return_value = "platform.inventory.host-apps"
+    msg.error.return_value = None
+    return msg
+
+
+def assert_processor(event, *, org_id, index=1, spans=True):
+    assert event["principal"] == "host-app-data-consumer"
+    assert event["principal_type"] == "SystemActor"
+    assert event["org_id"] == org_id
+    assert event["request_id"] == f"request-{index}"
+    assert event["trace_id"] == f"{index:032x}"
+    assert bool(event["span_id"]) == spans
+    assert event["logger"] == "inventory.audit"
+    assert event["timestamp"].endswith("+00:00")
+
+
+@pytest.mark.parametrize(
+    "app,tracing,spans,commit_fails",
+    [(app, True, True, False) for app in APPLICATIONS]
+    + [("advisor", True, False, False), ("advisor", False, False, False), ("advisor", True, True, True)],
+)
+def test_projection_partial_validation_fk_skip_and_commit(
+    app, tracing, spans, commit_fails, flask_app, db_create_host, audit_output, monkeypatch, otel_provider
+):
+    provider, _ = otel_provider()
+    monkeypatch.setattr(host_mq, "tracer", provider.get_tracer(__name__))
+    monkeypatch.setattr(host_mq, "OTEL_MQ_ENABLED", tracing)
+    monkeypatch.setattr(host_mq, "OTEL_MQ_MESSAGE_SPANS_ENABLED", spans)
+    consumer = host_mq.HostAppMessageConsumer(MagicMock(), flask_app, MagicMock(), MagicMock())
+    host = db_create_host()
+    host_id, org_id, missing_id, invalid_id = str(host.id), host.org_id, str(uuid4()), str(uuid4())
+    data = generate_host_app_data(app)
+    invalid_data = {**data, INVALID_FIELD[app]: {"private-invalid-field": "private-payload"}}
+    msg = message(
+        app,
+        org_id,
+        [
+            {"id": host_id, "data": data},
+            {"id": missing_id, "data": data},
+            {"id": invalid_id, "data": invalid_data},
+        ],
+    )
+    original = type(db.session()).commit
+
+    def commit(session):
+        assert not [event for event in records(audit_output) if event["outcome"] == "success"]
+        if commit_fails:
+            raise RuntimeError("private-commit-error")
+        original(session)
+
+    monkeypatch.setattr(type(db.session()), "commit", commit)
+    if commit_fails:
+        with pytest.raises(RuntimeError, match="private-commit-error"):
+            consumer._run_batch([msg])
+    else:
+        consumer._run_batch([msg])
+    events = records(audit_output)
+    assert len(events) == 3
+    by_id = {event["resource_id"]: event for event in events}
+    assert by_id[f"{app}:{host_id}"]["outcome"] == ("failure" if commit_fails else "success")
+    assert by_id[f"{app}:{missing_id}"]["reason"] == "host_not_found"
+    assert by_id[f"{app}:{invalid_id}"]["reason"] == "invalid_host_data"
+    for event in events:
+        assert_processor(event, org_id=org_id, spans=spans)
+        assert event["action"] == "UPSERT" and event["resource_type"] == "host_app_data"
+    model, _ = host_mq.HostAppMessageConsumer.APPLICATION_MAP[ConsumerApplication(app)]
+    assert db.session.query(model).count() == (0 if commit_fails else 1)
+    assert "private-" not in audit_output.getvalue()
+
+
+@pytest.mark.parametrize("app", APPLICATIONS)
+def test_projection_exact_replay_has_no_mutation_event(app, flask_app, db_create_host, audit_output):
+    host = db_create_host()
+    msg = message(app, host.org_id, [{"id": str(host.id), "data": generate_host_app_data(app)}])
+    consumer = host_mq.HostAppMessageConsumer(MagicMock(), flask_app, MagicMock(), MagicMock())
+    consumer._run_batch([msg])
+    assert len(records(audit_output)) == 1
+    consumer.processed_rows = []  # The production event loop resets results for each batch.
+    audit_output.seek(0)
+    audit_output.truncate()
+    consumer._run_batch([msg])
+    assert records(audit_output) == []
+    assert consumer.processed_rows[0].persisted_host_ids == [host.id]
+
+
+def test_projection_write_failure_emits_safe_audit_event(flask_app, db_create_host, audit_output):
+    host = db_create_host()
+    data = {**generate_host_app_data("advisor"), "recommendations": 2**40}
+    msg = message("advisor", host.org_id, [{"id": str(host.id), "data": data}])
+    consumer = host_mq.HostAppMessageConsumer(MagicMock(), flask_app, MagicMock(), MagicMock())
+    consumer._run_batch([msg])
+
+    (event,) = records(audit_output)
+    assert event["action"] == "UPSERT"
+    assert event["resource_type"] == "host_app_data"
+    assert event["resource_id"] == f"advisor:{host.id}"
+    assert event["org_id"] == host.org_id
+    assert event["principal"] == "host-app-data-consumer"
+    assert event["outcome"] == "failure"
+    assert event["reason"] == "projection_write_failed"
+    assert str(2**40) not in audit_output.getvalue()
+    consumer.consumer.commit.assert_not_called()
 
 
 @pytest.mark.parametrize("headers", [{}, {"traceparent": "private-invalid-trace"}])

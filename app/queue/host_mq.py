@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import nullcontext
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from typing import Any
@@ -1103,8 +1104,14 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
     @override
     def handle_message(self, message: str | bytes, headers: list[tuple[str, bytes]] | None = None) -> OperationResult:
         application_str, request_id = self._extract_headers(headers)
+        context = with_message_audit_trace(
+            capture_audit_context(system_actor="host-app-data-consumer", request_id=request_id),
+            decode_kafka_headers(headers),
+            local_span=self._should_emit_message_span(),
+        )
 
         if not application_str:
+            AuditEvent("UPSERT", "host_app_data", None, context).emit("failure", reason="missing_application_header")
             logger.error("Missing 'application' in Kafka message headers")
             metrics.host_app_data_failure.labels(application="unknown", reason="missing_application_header").inc()
             raise ValidationException("Missing 'application' field in Kafka message headers")
@@ -1113,28 +1120,40 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
         try:
             application = ConsumerApplication(application_str)
         except ValueError as e:
+            AuditEvent("UPSERT", "host_app_data", None, context).emit("failure", reason="unknown_application")
             logger.error(f"Unknown application: {application_str}")
             metrics.host_app_data_failure.labels(application=application_str, reason="unknown_application").inc()
             raise ValidationException(str(e)) from e
 
-        validated_msg = parse_operation_message(
-            message,
-            HostAppOperationSchema,
-            parsing_time_metric=metrics.host_app_data_message_parsing_time,
-            parsing_failure_metric=metrics.host_app_data_failure,
-            application=application,
-        )
-
+        try:
+            validated_msg = parse_operation_message(
+                message,
+                HostAppOperationSchema,
+                parsing_time_metric=metrics.host_app_data_message_parsing_time,
+                parsing_failure_metric=metrics.host_app_data_failure,
+                application=application,
+            )
+        except Exception:
+            AuditEvent("UPSERT", "host_app_data", None, context).emit("failure", reason="invalid_message")
+            raise
         self._initialize_message_context(request_id, org_id=validated_msg.get("org_id"))
-        result = self.process_message(application, validated_msg)
+        context = replace(context, org_id=validated_msg["org_id"])
+        result = self.process_message(application, validated_msg, audit_context=context)
         result.application = application.value
         return result
 
     @override
-    def process_message(self, application: ConsumerApplication, validated_msg: dict[str, Any]) -> OperationResult:
+    def process_message(
+        self,
+        application: ConsumerApplication,
+        validated_msg: dict[str, Any],
+        *,
+        audit_context: AuditContext | None = None,
+    ) -> OperationResult:
         org_id = validated_msg["org_id"]
         timestamp = validated_msg["timestamp"]
         hosts = validated_msg["hosts"]
+        context = audit_context or capture_audit_context(system_actor="host-app-data-consumer", org_id=org_id)
 
         logger.info(
             f"Processing host app data message from {application}",
@@ -1142,7 +1161,9 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
         )
 
         model_class, schema_class = self._get_app_classes(application)
-        valid_hosts_list = self._validate_and_prepare_hosts(hosts, schema_class, application, org_id, timestamp)
+        valid_hosts_list = self._validate_and_prepare_hosts(
+            hosts, schema_class, application, org_id, timestamp, context
+        )
 
         if not valid_hosts_list:
             logger.warning(f"No valid hosts to process for application {application}")
@@ -1154,7 +1175,16 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
                 partial(log_host_app_data_upsert_via_mq, logger, application, org_id, []),
             )
 
-        persisted_ids = self._upsert_hosts(model_class, application, org_id, valid_hosts_list)
+        changed_ids: list[UUID] = []
+        try:
+            persisted_ids = self._upsert_hosts(model_class, application, org_id, valid_hosts_list, changed_ids)
+        except Exception:
+            # SEC-MON-REQ-1 EOI-1/11: report the failed write attempt.
+            for row in valid_hosts_list:
+                AuditEvent("UPSERT", "host_app_data", f"{application.value}:{row['host_id']}", context).emit(
+                    "failure", reason="projection_write_failed"
+                )
+            raise
 
         host_ids = [str(host_id) for host_id in persisted_ids]
         result = OperationResult(
@@ -1165,6 +1195,16 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
             partial(log_host_app_data_upsert_via_mq, logger, application, org_id, host_ids),
         )
         result.persisted_host_ids = persisted_ids
+        # The common batch owner emits these only after commit, with each message's snapshot.
+        result.audit_events = [
+            AuditEvent("UPSERT", "host_app_data", f"{application.value}:{host_id}", context) for host_id in changed_ids
+        ]
+        persisted_id_set = set(persisted_ids)
+        for row in valid_hosts_list:
+            if row["host_id"] not in persisted_id_set:
+                AuditEvent("UPSERT", "host_app_data", f"{application.value}:{row['host_id']}", context).emit(
+                    "failure", reason="host_not_found"
+                )
         return result
 
     def _extract_headers(self, headers: list[tuple[str, bytes]] | None = None) -> tuple[str | None, str | None]:
@@ -1189,6 +1229,7 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
         application: ConsumerApplication,
         org_id: str,
         timestamp: datetime,
+        audit_context: AuditContext,
     ) -> list[dict]:
         valid_hosts_list = []
 
@@ -1199,6 +1240,9 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
             try:
                 validated_data = schema_class().load(host_data)
             except ValidationError as e:
+                AuditEvent("UPSERT", "host_app_data", f"{application.value}:{host_id}", audit_context).emit(
+                    "failure", reason="invalid_host_data"
+                )
                 logger.error(
                     f"Data validation error for host {host_id} from {application}",
                     extra={"host_id": host_id, "application": application, "errors": e.messages},
@@ -1206,6 +1250,9 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
                 metrics.host_app_data_failure.labels(application=application, reason="invalid_host_data").inc()
                 continue
             except Exception as e:
+                AuditEvent("UPSERT", "host_app_data", f"{application.value}:{host_id}", audit_context).emit(
+                    "failure", reason="host_data_validation_failed"
+                )
                 logger.exception(
                     f"Unexpected error validating data for host {host_id} from {application}",
                     extra={"host_id": host_id, "application": application, "error": str(e)},
@@ -1238,7 +1285,12 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
         return valid_hosts_list
 
     def _upsert_hosts(
-        self, model_class: type, application: ConsumerApplication, org_id: str, hosts_data: list[dict]
+        self,
+        model_class: type,
+        application: ConsumerApplication,
+        org_id: str,
+        hosts_data: list[dict],
+        changed_ids: list[UUID],
     ) -> list:
         try:
             persisted_ids = host_app_repository.upsert_host_app_data(
@@ -1246,6 +1298,7 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
                 application=application,
                 org_id=org_id,
                 hosts_data=hosts_data,
+                changed_ids=changed_ids,
             )
 
             return persisted_ids
