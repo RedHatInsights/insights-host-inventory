@@ -31,8 +31,12 @@ from opentelemetry.propagate import extract as otel_extract
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.trace import SpanKind
 from opentelemetry.trace import StatusCode
+from psycopg2.errors import InvalidTextRepresentation
+from psycopg2.errors import NumericValueOutOfRange
+from psycopg2.errors import StringDataRightTruncation
 from psycopg2.errors import UniqueViolation
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
+from sqlalchemy.exc import DataError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.exc import OperationalError
@@ -51,6 +55,9 @@ from app.auth.identity import IdentityType
 from app.auth.identity import create_mock_identity_with_org_id
 from app.common import inventory_config
 from app.config import DEFAULT_INSIGHTS_ID
+from app.exceptions import HostInputError
+from app.exceptions import InputFormatException
+from app.exceptions import InvalidMessageIdentity
 from app.exceptions import InventoryException
 from app.exceptions import OutboxSaveException
 from app.exceptions import ValidationException
@@ -260,6 +267,14 @@ class OperationResult:
                 )
 
 
+def _is_message_input_error(exc: Exception) -> bool:
+    if isinstance(exc, DataError):
+        return isinstance(exc.orig, (InvalidTextRepresentation, NumericValueOutOfRange, StringDataRightTruncation))
+    return isinstance(
+        exc, (InputFormatException, HostInputError, InvalidMessageIdentity, ValidationException, ValidationError)
+    )
+
+
 class HBIMessageConsumerBase:
     _has_upstream_trace: ClassVar[bool] = False
     _isolate_message_writes: ClassVar[bool] = False
@@ -360,8 +375,11 @@ class HBIMessageConsumerBase:
 
         Returns None if no valid context is found in the message headers.
         """
-        decoded = decode_kafka_headers(msg.headers())
-        carrier = {k: v for k, v in decoded.items() if k in ("traceparent", "tracestate")}
+        trace_headers = [(key, value) for key, value in msg.headers() or [] if key in ("traceparent", "tracestate")]
+        try:
+            carrier = decode_kafka_headers(trace_headers)
+        except InputFormatException:
+            return None
 
         if not carrier:
             return None
@@ -513,11 +531,12 @@ class HBIMessageConsumerBase:
                 span.end()
             if token:
                 otel_context_api.detach(token)
-            self.failure_metric.inc()
             logger.exception("Unable to process message", extra={"incoming_message": msg.value()})
             if isinstance(exc, (InvalidRequestError, StaleDataError, IntegrityError, UniqueViolation)):
-                raise  # Preserve the event loop's existing database retry policy.
-            # Keep an acknowledgement entry even when every message in the batch is rejected.
+                raise  # The event loop counts the failed attempt before retrying.
+            self.failure_metric.inc()
+            if not _is_message_input_error(exc):
+                raise  # The batch must roll back and leave Kafka offsets available for replay.
             self.processed_rows.append(None)
         else:
             if span is None and OTEL_MQ_SLOW_MESSAGE_MS > 0:
@@ -914,7 +933,7 @@ class IngressMessageConsumer(HostMessageConsumer):
         try:
             try:
                 identity = _get_identity(host_data, platform_metadata)
-            except ValidationException, ValueError, KeyError, TypeError, AttributeError:
+            except (ValidationException, ValueError, KeyError, TypeError, AttributeError) as exc:
                 # SEC-MON-REQ-1 EOI-7: rejected message identity is not a verified actor.
                 log_audit_event(
                     action="AUTHENTICATE",
@@ -923,7 +942,9 @@ class IngressMessageConsumer(HostMessageConsumer):
                     context=capture_audit_context(request_id=getattr(threadctx, "request_id", None)),
                     reason="invalid_credentials",
                 )
-                raise
+                if isinstance(exc, ValidationException):
+                    raise
+                raise InvalidMessageIdentity("Invalid identity in host message") from exc
             input_host = deserialize_host(host_data)
 
             # New hosts don't have an id, so create one
@@ -1167,7 +1188,7 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
                 metrics.host_app_data_failure.labels(
                     application=application, reason="unexpected_data_validation_error"
                 ).inc()
-                continue
+                raise
 
             # Prepare row for upsert
             row_data = {
@@ -1394,12 +1415,12 @@ def parse_operation_message(
 
         try:
             parsed_message = _sanitize_json_object_for_postgres(parsed_message)
-        except UnicodeEncodeError:
+        except UnicodeEncodeError as exc:
             logger.exception(
                 "Invalid Unicode sequence in message from message queue", extra={"incoming_message": message}
             )
             _inc_parsing_failure(parsing_failure_metric, "invalid", application)
-            raise
+            raise InputFormatException("Invalid Unicode sequence in Kafka message") from exc
 
         try:
             parsed_operation = schema().load(parsed_message)

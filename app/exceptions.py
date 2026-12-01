@@ -36,6 +36,14 @@ class ValidationException(InventoryException):
         InventoryException.__init__(self, title="Validation Error", detail=detail)
 
 
+class HostInputError(InventoryException):
+    """The supplied host facts or target cannot be used for the requested operation."""
+
+
+class InvalidMessageIdentity(ValueError):
+    """A Kafka message carries an invalid identity envelope."""
+
+
 class OutboxSaveException(InventoryException):
     def __init__(self, detail: str):
         InventoryException.__init__(self, title="Outbox Save Error", detail=detail)
