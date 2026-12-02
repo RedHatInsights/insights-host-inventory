@@ -45,6 +45,7 @@ from api.cache import set_cached_system
 from api.cache_key import make_system_cache_key
 from api.staleness_query import get_staleness_obj
 from app.audit import capture_audit_context
+from app.audit import guard_audit_logging
 from app.audit import log_audit_event
 from app.auth.identity import Identity
 from app.auth.identity import IdentityType
@@ -908,13 +909,14 @@ class IngressMessageConsumer(HostMessageConsumer):
                 identity = _get_identity(host_data, platform_metadata)
             except ValidationException, ValueError, KeyError, TypeError, AttributeError:
                 # SEC-MON-REQ-1 EOI-7: rejected message identity is not a verified actor.
-                log_audit_event(
-                    action="AUTHENTICATE",
-                    resource_type="host_ingestion",
-                    outcome="failure",
-                    context=capture_audit_context(request_id=getattr(threadctx, "request_id", None)),
-                    reason="invalid_credentials",
-                )
+                with guard_audit_logging():
+                    log_audit_event(
+                        action="AUTHENTICATE",
+                        resource_type="host_ingestion",
+                        outcome="failure",
+                        context=capture_audit_context(request_id=getattr(threadctx, "request_id", None)),
+                        reason="invalid_credentials",
+                    )
                 raise
             input_host = deserialize_host(host_data)
 
@@ -927,20 +929,21 @@ class IngressMessageConsumer(HostMessageConsumer):
                     _validate_payload_owner_id(input_host, identity)
                 except ValidationException:
                     # SEC-MON-REQ-1 EOI-8: only an originating identity identifies the caller.
-                    request_id = getattr(threadctx, "request_id", None)
-                    if platform_metadata and "b64_identity" in platform_metadata:
-                        audit_context = capture_audit_context(identity, request_id=request_id)
-                    else:
-                        audit_context = capture_audit_context(
-                            system_actor="ingress-consumer", org_id=identity.org_id, request_id=request_id
+                    with guard_audit_logging():
+                        request_id = getattr(threadctx, "request_id", None)
+                        if platform_metadata and "b64_identity" in platform_metadata:
+                            audit_context = capture_audit_context(identity, request_id=request_id)
+                        else:
+                            audit_context = capture_audit_context(
+                                system_actor="ingress-consumer", org_id=identity.org_id, request_id=request_id
+                            )
+                        log_audit_event(
+                            action="INGEST",
+                            resource_type="host",
+                            outcome="failure",
+                            context=audit_context,
+                            reason="owner_mismatch",
                         )
-                    log_audit_event(
-                        action="INGEST",
-                        resource_type="host",
-                        outcome="failure",
-                        context=audit_context,
-                        reason="owner_mismatch",
-                    )
                     raise
 
             log_add_host_attempt(logger, input_host, sp_fields_to_log, identity)

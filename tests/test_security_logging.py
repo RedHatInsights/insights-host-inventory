@@ -19,6 +19,7 @@ from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import StatusCode
 
 from app import render_exception
+from app import security_logging
 from app import telemetry
 from app.auth.rbac import KesselResourceTypes
 from app.auth.rbac import RbacPermission
@@ -40,6 +41,7 @@ from tests.helpers.test_utils import USER_IDENTITY
 pytestmark = pytest.mark.usefixtures("restore_thread_context")
 
 HOST_ID = "e3f9b2dd-1c8b-4d89-8b89-2ff9d8dc7cc4"
+OTHER_HOST_ID = "41c52e43-a8a9-4fbe-b059-cb08fe370720"
 EXPORT_ID = "b462eb1b-2bea-4efc-84fd-5f2c911b211b"
 
 
@@ -72,6 +74,10 @@ def client(monkeypatch):
     def concealed(host_id):
         return {"unexpected": host_id}
 
+    @middleware.access(KesselResourceTypes.HOST.update, "host_id_list")
+    def bulk_denied(host_id_list):
+        return {"unexpected": host_id_list}
+
     handlers = {
         "allowed": lambda: {"ok": True},
         "denied": denied,
@@ -88,6 +94,18 @@ def client(monkeypatch):
                 {"name": "host_id", "in": "path", "required": True, "schema": {"type": "string"}}
             ]
         paths[path] = {"get": operation}
+    handlers["bulk_denied"] = bulk_denied
+    paths["/hosts/bulk"] = {
+        "post": {
+            "operationId": "bulk_denied",
+            "responses": {"default": {"description": "Existing bulk response"}},
+            "requestBody": {
+                "required": True,
+                "x-body-name": "host_id_list",
+                "content": {"application/json": {"schema": {"type": "array", "items": {"type": "string"}}}},
+            },
+        }
+    }
     spec = {
         "openapi": "3.0.3",
         "info": {"title": "Security audit tests", "version": "1"},
@@ -188,8 +206,41 @@ def test_existing_resource_denial_is_audited_once(client, audit_output, monkeypa
     monkeypatch.setattr(middleware, "_check_resource_exists", lambda *args: True)
     assert client.get("/hosts/" + HOST_ID, headers=headers()).status_code == 403
     (event,) = map(json.loads, audit_output.getvalue().splitlines())
-    assert event["resource_id"] == "/hosts/" + HOST_ID
+    assert event["resource_type"] == "host"
+    assert event["resource_id"] == HOST_ID
     assert event["reason"] == "permission_denied"
+
+
+def test_bulk_denial_audits_denied_ids_from_request_body(client, audit_output, monkeypatch):
+    monkeypatch.setattr(middleware, "_check_resource_exists", lambda *args: True)
+    monkeypatch.setattr(middleware, "resolve_permission", lambda *args: (False, {"unauthorized_ids": [HOST_ID]}))
+
+    response = client.post("/hosts/bulk", json=[HOST_ID, OTHER_HOST_ID], headers=headers())
+
+    assert response.status_code == 403
+    (event,) = map(json.loads, audit_output.getvalue().splitlines())
+    assert event["resource_type"] == "host"
+    assert event["resource_id"] == HOST_ID
+    assert event["reason"] == "permission_denied"
+
+
+@pytest.mark.parametrize(
+    "status,failure_point", [(401, "capture_audit_context"), (403, "log_audit_event"), (404, "log_audit_event")]
+)
+def test_audit_failure_preserves_http_rejection(client, monkeypatch, status, failure_point):
+    monkeypatch.setattr(middleware, "_check_resource_exists", lambda *args: status == 403)
+    path = "/allowed" if status == 401 else "/hosts/" + HOST_ID
+    request_headers = {} if status == 401 else headers()
+    original = client.get(path, headers=request_headers)
+    assert original.status_code == status
+
+    failed_audit = Mock(side_effect=RuntimeError("private-audit-failure"))
+    monkeypatch.setattr(security_logging, failure_point, failed_audit)
+    response = client.get(path, headers=request_headers)
+
+    failed_audit.assert_called_once()
+    assert response.status_code == status
+    assert response.json() == original.json()
 
 
 def test_valid_shared_secret_rejection_does_not_invent_actor_or_tenant(client, audit_output, monkeypatch):
@@ -394,6 +445,20 @@ def test_ingestion_invalid_identity_is_audited_without_trusting_tenant(audit_out
     assert "untrusted-org" not in audit_output.getvalue()
 
 
+def test_ingestion_audit_failure_preserves_original_rejection(monkeypatch):
+    rejection = ValidationException("Invalid identity")
+    consumer = object.__new__(IngressMessageConsumer)
+    monkeypatch.setattr(host_mq, "_get_identity", Mock(side_effect=rejection))
+    failed_audit = Mock(side_effect=RuntimeError("private-audit-failure"))
+    monkeypatch.setattr(host_mq, "log_audit_event", failed_audit)
+
+    with pytest.raises(ValidationException) as raised:
+        consumer.process_message({"reporter": "puptoo", "system_profile": {}}, {})
+
+    failed_audit.assert_called_once()
+    assert raised.value is rejection
+
+
 @pytest.mark.parametrize("identity_present", [True, False])
 def test_ingestion_owner_mismatch_uses_original_actor_and_unresolved_host(audit_output, monkeypatch, identity_present):
     consumer = object.__new__(IngressMessageConsumer)
@@ -462,6 +527,18 @@ def test_export_schema_credential_rejection_is_audited(audit_output, credential)
     assert event["org_id"] is None
     assert event["reason"] == ("missing_credentials" if credential == "missing" else "invalid_credentials")
     assert "untrusted-org" not in audit_output.getvalue()
+
+
+def test_export_schema_rejection_survives_audit_failure(monkeypatch):
+    payload = export_message_payload()
+    del payload["data"]["resource_request"]["x-rh-identity"]
+    failed_audit = Mock(side_effect=RuntimeError("private-audit-failure"))
+    monkeypatch.setattr(export_service_mq, "log_audit_event", failed_audit)
+
+    with pytest.raises(export_service_mq.ValidationError):
+        export_service_mq.parse_export_service_message(json.dumps(payload))
+
+    failed_audit.assert_called_once()
 
 
 @pytest.mark.parametrize(

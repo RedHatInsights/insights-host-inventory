@@ -8,21 +8,25 @@ handler and formatter.
 
 ## Authentication and authorization
 
-HTTP failures emit one record with `outcome="failure"`,
+The HTTP boundary emits one record with `outcome="failure"` for each 401, 403
+or permission denial concealed as a 404. For a known denied resource, both 403
+and 404 use the domain `resource_type` and the denied IDs as `resource_id`.
+Multiple IDs are separated by commas. Other 401 and 403 events use
 `resource_type="http_request"` and the request path as `resource_id`.
-Query strings, headers and request bodies are excluded.
+Query strings, raw headers, and request bodies are excluded.
 
 | Response | Action | Reason |
 |---|---|---|
 | 401 | `AUTHENTICATE` | `missing_credentials` or `invalid_credentials` |
-| 403 | Attempted HTTP method | `permission_denied` |
+| 403 or concealed 404 | Attempted HTTP method | `permission_denied` |
 
 401 records leave actor and tenant unknown; 403 records use an already validated
 identity when available. Accepted alternative authentication schemes produce no
 failure event. HTTP request/trace context is retained through final response handling.
 
-Known permission denials concealed as 404 are logged explicitly with the requested
-resource identifiers. Ordinary 404s are not permission-denial events.
+The authorization check marks concealed 404s for auditing. Audit errors produce
+a static diagnostic when logging is available. HTTP responses and Kafka
+rejections retain their original outcomes.
 
 Bulk-tag credential parsing, ingress identity/owner checks and export security
 checks emit explicit events where they bypass the HTTP boundary. Export schema

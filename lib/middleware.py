@@ -20,8 +20,6 @@ from werkzeug.exceptions import HTTPException
 from api.metrics import outbound_http_response_time
 from app import IDENTITY_HEADER
 from app import REQUEST_ID_HEADER
-from app.audit import capture_audit_context
-from app.audit import log_audit_event
 from app.auth import get_current_identity
 from app.auth.identity import Identity
 from app.auth.identity import IdentityType
@@ -38,6 +36,7 @@ from app.instrumentation import rbac_group_permission_denied
 from app.instrumentation import rbac_permission_denied
 from app.logging import get_logger
 from app.logging import threadctx
+from app.security_logging import set_denied_audit_resource
 from lib.feature_flags import FLAG_HBI_INVENTORY_VIEWS_RBAC
 from lib.feature_flags import FLAG_INVENTORY_API_READ_ONLY
 from lib.feature_flags import FLAG_RBAC_V2
@@ -642,25 +641,15 @@ def access(permission: KesselPermission, id_param: str = ""):
                 if rbac_filter and "rbac_filter" in sig.parameters:
                     kwargs["rbac_filter"] = rbac_filter
                 return func(*args, **kwargs)
-            else:
-                # When permission is denied and we have an id_param, check if the resource exists
-                # If it doesn't exist, return 404 instead of 403
-                if id_param and ids and not _check_resource_exists(permission.resource_type, ids):
-                    # Include unauthorized IDs in the JSON response if available
-                    unauthorized_ids = rbac_filter.get("unauthorized_ids", []) if rbac_filter else []
-                    resource_name = permission.resource_type.name
-                    # SEC-MON-REQ-1 EOI-8: a known denial concealed as 404.
-                    # Final 403 responses are audited once at the HTTP boundary instead.
-                    log_audit_event(
-                        action=request.method,
-                        resource_type=resource_name,
-                        resource_id=", ".join(str(value) for value in (unauthorized_ids or ids)),
-                        outcome="failure",
-                        context=capture_audit_context(current_identity),
-                        reason="permission_denied",
-                    )
+            if id_param and ids:
+                resource_exists = _check_resource_exists(permission.resource_type, ids)
+                unauthorized_ids = rbac_filter.get("unauthorized_ids", []) if rbac_filter else []
+                resource_name = permission.resource_type.name
+                # SEC-MON-REQ-1 EOI-8: both denial responses share the same resource identity.
+                set_denied_audit_resource(resource_name, unauthorized_ids or ids)
+                if not resource_exists:
                     raise IdsNotFoundError(resource_name, unauthorized_ids or None)
-                abort(HTTPStatus.FORBIDDEN)
+            abort(HTTPStatus.FORBIDDEN)
 
         return modified_func
 

@@ -19,6 +19,7 @@ from api.views_validation import validate_view_configuration
 from app import IDENTITY_HEADER
 from app import REQUEST_ID_HEADER
 from app.audit import capture_audit_context
+from app.audit import guard_audit_logging
 from app.audit import log_audit_event
 from app.auth.identity import Identity
 from app.auth.identity import from_auth_header
@@ -475,17 +476,28 @@ def create_export(
         identity = from_auth_header(identityHeader)
     except Exception:
         # SEC-MON-REQ-1 EOI-7: message processing has no HTTP rejection boundary.
-        log_audit_event(
-            action="AUTHENTICATE",
-            resource_type="export",
-            resource_id=exportUUID,
-            outcome="failure",
-            context=capture_audit_context(request_id=str(exportUUID)),
-            reason="invalid_credentials",
-        )
+        with guard_audit_logging():
+            log_audit_event(
+                action="AUTHENTICATE",
+                resource_type="export",
+                resource_id=exportUUID,
+                outcome="failure",
+                context=capture_audit_context(request_id=str(exportUUID)),
+                reason="invalid_credentials",
+            )
         raise
 
-    audit_context = capture_audit_context(identity, request_id=str(exportUUID))
+    def _audit_permission_denial() -> None:
+        # SEC-MON-REQ-1 EOI-8: record an asynchronous export denial.
+        with guard_audit_logging():
+            log_audit_event(
+                action="EXPORT",
+                resource_type="export",
+                resource_id=exportUUID,
+                outcome="failure",
+                context=capture_audit_context(identity, request_id=str(exportUUID)),
+                reason="permission_denied",
+            )
 
     metrics.create_export_count.inc()
     logger.info("Creating export for HBI")
@@ -526,15 +538,7 @@ def create_export(
     )
 
     if not allowed:
-        # SEC-MON-REQ-1 EOI-8: denied asynchronous export, not an HTTP response.
-        log_audit_event(
-            action="EXPORT",
-            resource_type="export",
-            resource_id=exportUUID,
-            outcome="failure",
-            context=audit_context,
-            reason="permission_denied",
-        )
+        _audit_permission_denial()
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
@@ -559,15 +563,7 @@ def create_export(
 
     def _fail(message: str, status_code: int) -> None:
         if status_code == HTTPStatus.FORBIDDEN:
-            # SEC-MON-REQ-1 EOI-8: view ownership and application-data restrictions.
-            log_audit_event(
-                action="EXPORT",
-                resource_type="export",
-                resource_id=exportUUID,
-                outcome="failure",
-                context=audit_context,
-                reason="permission_denied",
-            )
+            _audit_permission_denial()
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
