@@ -290,20 +290,14 @@ def test_per_reporter_staleness_timestamps_match_host_level_timestamps(
             date_to_use, staleness["conventional_time_to_delete"]
         ),
     }
-    assert (
-        staleness_timestamps_obj.culled_timestamp(date_to_use, staleness["conventional_time_to_delete"])
-        == expected["deletion_timestamp"]
-    )
-
-    # Verify calculated timestamps match expected (within 2 seconds tolerance)
+    # Verify the timestamp calculation exactly matches the same helper's expected values.
     for key in ["stale_timestamp", "stale_warning_timestamp", "deletion_timestamp"]:
         calculated_ts = calculated[key]
         if calculated_ts.tzinfo is None:
             calculated_ts = calculated_ts.replace(tzinfo=UTC)
         else:
             calculated_ts = calculated_ts.astimezone(UTC)
-        diff_seconds = abs((calculated_ts - expected[key]).total_seconds())
-        assert diff_seconds <= 2
+        assert calculated_ts == expected[key]
 
 
 def test_get_staleness_timestamps_last_check_in_arg_overrides_host_last_check_in(
