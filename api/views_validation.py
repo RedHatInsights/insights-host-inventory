@@ -21,12 +21,12 @@ VALID_CORE_VIEW_FIELDS = frozenset(CORE_VIEW_FIELDS_TO_EXPORT_FIELDS)
 # column" ValueError, so this is the authoritative set views/exports may offer as
 # sortable core fields.
 IMPLEMENTED_CORE_SORT_FIELDS = frozenset(
-    {"updated", "display_name", "group_name", "operating_system", "last_check_in"}
+    {"updated", "display_name", "group_name", "operating_system", "last_check_in", "status"}
 )
 
 # Only the core keys params_to_order_by() actually implements are sortable. The broader
 # VALID_CORE_VIEW_FIELDS set is valid for *columns* but includes keys with no ORDER BY
-# support (e.g. "tags", "status"), which would raise ValueError during export.
+# support (e.g. "tags"), which would raise ValueError during export.
 CORE_SORTABLE_FIELDS = VALID_CORE_VIEW_FIELDS & IMPLEMENTED_CORE_SORT_FIELDS
 
 VALID_SORT_DIRECTIONS = frozenset({"asc", "desc"})
