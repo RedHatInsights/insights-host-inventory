@@ -18,7 +18,7 @@ from iqe_host_inventory.utils.datagen_utils import TagDict
 from iqe_host_inventory.utils.datagen_utils import generate_operating_system
 from iqe_host_inventory.utils.datagen_utils import generate_provider_type
 from iqe_host_inventory.utils.datagen_utils import generate_uuid
-from iqe_host_inventory.utils.k8s_utils import run_clowd_job_invocation
+from iqe_host_inventory.utils.k8s_utils import run_cji_from_file
 from iqe_host_inventory.utils.tag_utils import assert_tags_found
 from iqe_host_inventory.utils.tag_utils import convert_tag_from_nested_to_structured
 from iqe_host_inventory_api import GroupOutWithHostCount
@@ -422,7 +422,7 @@ def create_host_data_for_notification_tests(
 
 def execute_stale_host_notification():
     logger.info("Executing the stale host notification job...")
-    run_clowd_job_invocation("start-stale-host-notification.yaml")
+    run_cji_from_file("start-stale-host-notification.yaml")
 
 
 def get_email_recipient(application: Application, digest: bool = False) -> str:

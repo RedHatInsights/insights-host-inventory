@@ -36,7 +36,7 @@ def _find_invocation_job(api_client: ApiClient, namespace: str, name: str, uid: 
     return None
 
 
-def run_clowd_job_invocation(manifest_file: str) -> None:
+def run_cji_from_file(manifest_file: str) -> None:
     """Apply a ClowdJobInvocation from plugin data, wait for its Job, then clean both up.
 
     The Job is selected by ``clowdjob=<invocation>`` label and the invocation UID in its
