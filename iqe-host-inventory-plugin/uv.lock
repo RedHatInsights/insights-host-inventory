@@ -1,12 +1,12 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
@@ -1666,15 +1666,6 @@ wheels = [
 ]
 
 [[package]]
-name = "harfile"
-version = "0.7.1"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/harfile/0.7.1/harfile-0.7.1.tar.gz", hash = "sha256:14928a558cff5725008ccccb7bdd7a4cbcd42e08e6d1a5146e056a1d9e2d6bd3", size = 12020, upload-time = "2026-11-22T14:16:28.781Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/harfile/0.7.1/harfile-0.7.1-py3-none-any.whl", hash = "sha256:0b5a99adca97808da1ee2d9b9d4f9cafe252c1763ea9eacb26c208b16a65eca3", size = 7794, upload-time = "2026-11-22T14:16:27.629Z" },
-]
-
-[[package]]
 name = "httpcore"
 version = "1.0.9"
 source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
@@ -1805,19 +1796,6 @@ wheels = [
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/hypothesis/6.170.18/hypothesis-6.170.18-pp312-pypy312_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a754c1bbcbe1300ab2d744c3f919f0fb290a88bc41926f7a732ea9b9c705a8da", size = 1126490, upload-time = "2026-11-27T13:23:20.48Z" },
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/hypothesis/6.170.18/hypothesis-6.170.18-pp312-pypy312_pp80-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:2c8a714a3d71acda7cb8bdef9e9e481dc2363c18b94cfc00e1d67ae132f3bb92", size = 1170218, upload-time = "2026-11-27T13:24:45.817Z" },
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/hypothesis/6.170.18/hypothesis-6.170.18-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:652b530b98de7f1a141632e12ac5f8ecb566ddd7eb5912f60de75f5b3ac72397", size = 694588, upload-time = "2026-11-27T13:23:36.779Z" },
-]
-
-[[package]]
-name = "hypothesis-graphql"
-version = "0.13.7"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-dependencies = [
-    { name = "graphql-core" },
-    { name = "hypothesis" },
-]
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/hypothesis-graphql/0.13.7/hypothesis_graphql-0.13.7.tar.gz", hash = "sha256:896b3895f8938503cc37228d9fc20b8f50b5cc497d6ba26795ce22c1a5b98009", size = 756316, upload-time = "2026-11-21T15:25:38.594Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/hypothesis-graphql/0.13.7/hypothesis_graphql-0.13.7-py3-none-any.whl", hash = "sha256:6e07e0b86dcb1443eacd0765f6adcce45a9b6f0035805b3febde61d943e5375e", size = 25186, upload-time = "2026-11-21T15:25:37.22Z" },
 ]
 
 [[package]]
@@ -1960,7 +1938,7 @@ wheels = [
 
 [[package]]
 name = "iqe-bindings"
-version = "26.11.6"
+version = "26.12.2"
 source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
 dependencies = [
     { name = "aenum" },
@@ -1969,12 +1947,12 @@ dependencies = [
     { name = "urllib3" },
 ]
 wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/iqe-bindings/26.11.6/iqe_bindings-26.11.6-py3-none-any.whl", hash = "sha256:545479082460c79e255717a0c1d12801c921610750f163608e3fb16ade944d8c", size = 4929016, upload-time = "2026-11-06T18:58:18.841Z" },
+    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/iqe-bindings/26.12.2/iqe_bindings-26.12.2-py3-none-any.whl", hash = "sha256:44ca18b6607184a472718547ba3ebc35d022bfe0590713141b54f318339bdf05", size = 4849083, upload-time = "2026-12-02T13:15:49.845Z" },
 ]
 
 [[package]]
 name = "iqe-core"
-version = "26.11.27.0"
+version = "26.12.2.1"
 source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -2040,7 +2018,6 @@ dependencies = [
     { name = "requests" },
     { name = "requests-gssapi" },
     { name = "retry" },
-    { name = "schemathesis" },
     { name = "sentaku" },
     { name = "tabulate" },
     { name = "tqdm" },
@@ -2054,7 +2031,7 @@ dependencies = [
     { name = "widgetastic-core" },
 ]
 wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/iqe-core/26.11.27.0/iqe_core-26.11.27.0-py3-none-any.whl", hash = "sha256:c3e751cfb6427503138272245d904c3cb7b378004a06241fc8a8b22150891c18", size = 583305, upload-time = "2026-11-27T13:25:21.233Z" },
+    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/iqe-core/26.12.02.1/iqe_core-26.12.2.1-py3-none-any.whl", hash = "sha256:ce6c7a4fbf03f1bd9cfedfda2c5c566735056571c17e137d758605635e0cd59b", size = 583077, upload-time = "2026-12-02T14:46:49.771Z" },
 ]
 
 [package.optional-dependencies]
@@ -2085,6 +2062,7 @@ wheels = [
 [[package]]
 name = "iqe-host-inventory-plugin"
 source = { editable = "." }
+default-groups = "all"
 dependencies = [
     { name = "beautifulsoup4" },
     { name = "click" },
@@ -2098,7 +2076,6 @@ dependencies = [
     { name = "iqe-turnpike-plugin" },
     { name = "kessel-sdk" },
     { name = "lxml" },
-    { name = "ocdeployer" },
     { name = "psycopg2-binary" },
     { name = "pytest" },
     { name = "pytest-html" },
@@ -2121,14 +2098,13 @@ requires-dist = [
     { name = "faker" },
     { name = "google-api-python-client" },
     { name = "google-auth" },
-    { name = "iqe-bindings", specifier = ">=26.6.30.0" },
-    { name = "iqe-core", extras = ["imposed-constraints"], specifier = ">=26.11.2.0" },
+    { name = "iqe-bindings", specifier = ">=26.12.2" },
+    { name = "iqe-core", extras = ["imposed-constraints"], specifier = ">=26.12.2" },
     { name = "iqe-kessel-inventory-plugin", specifier = ">26.11.4.0" },
     { name = "iqe-kessel-sync-plugin" },
     { name = "iqe-turnpike-plugin" },
     { name = "kessel-sdk", specifier = ">=2.10.0" },
     { name = "lxml" },
-    { name = "ocdeployer" },
     { name = "psycopg2-binary" },
     { name = "pytest" },
     { name = "pytest-html" },
@@ -2339,40 +2315,6 @@ source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple"
 sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jmespath/1.1.0/jmespath-1.1.0.tar.gz", hash = "sha256:472c87d80f36026ae83c6ddd0f1d05d4e510134ed462851fd5f754c8c3cbb88d", size = 27377, upload-time = "2026-01-22T16:35:26.279Z" }
 wheels = [
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jmespath/1.1.0/jmespath-1.1.0-py3-none-any.whl", hash = "sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64", size = 20419, upload-time = "2026-01-22T16:35:24.919Z" },
-]
-
-[[package]]
-name = "jsonschema-rs"
-version = "0.58.6"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6.tar.gz", hash = "sha256:067140dbbb0e94106212c23ad26c41aff4f5558dbc340b4416b57c1a4f3c537a", size = 2892368, upload-time = "2026-10-06T15:32:26.448Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl", hash = "sha256:9df8a54ee953197307875a725161033e9ce9a979da33ce0bd2c0740daaa0444a", size = 11058691, upload-time = "2026-10-06T15:31:28.838Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:49da4c9f35074aafbcffcd71da631b9302e5cc6671b3d61922da09ca7dbb9ecb", size = 5778396, upload-time = "2026-10-06T15:31:31.262Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:48525cc837bff2d6c2bb14a8f5cbd5600732a0d232a9d394aae3ea97ba7ee53e", size = 5696915, upload-time = "2026-10-06T15:31:33.066Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:0e56428f4803dfbe6dee4f1d07e1710b5af377ed769275df256b81c1eb4178ea", size = 5929272, upload-time = "2026-10-06T15:31:34.701Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:eabc742dde55a445f49f6fbe0ab5cd8a58abd71b4337a7acd61dc7876b22b6a7", size = 5446452, upload-time = "2026-10-06T15:31:36.691Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:ed7d2f9d1725d4b44d79a20feab3c1a9fb546e8826c78602c36ae9edb364ec2d", size = 5634429, upload-time = "2026-10-06T15:31:38.489Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:e69400a4e34e652a5710c0d85adf713112fd32c57aa86f2c0e61477d4d8fd26e", size = 6165253, upload-time = "2026-10-06T15:31:40.185Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-win32.whl", hash = "sha256:47f7b591ff171cf8d8caeb916018382fc495fe300357d569f93b3da3422ccf7a", size = 5126837, upload-time = "2026-10-06T15:31:41.828Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-win_amd64.whl", hash = "sha256:b4319d634748d57a21017753838a663e08f58b69227170b994ac2da07677c519", size = 5911705, upload-time = "2026-10-06T15:31:43.475Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp310-abi3-win_arm64.whl", hash = "sha256:f1999f1a964e17e1f5bfcdd3cc0c3a0445f1ea2110e2757c2e29b9992ecc9b33", size = 5569025, upload-time = "2026-10-06T15:31:45.273Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:3cb41efd8dad3410d28e5572281bae0b76284e750300db4b4bb9caa6994f4740", size = 5856795, upload-time = "2026-10-06T15:31:47.644Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:9db39368a1c450f029e6ec12fa7737aec80c2cb9b5f86a42dabed20d84a05dcf", size = 5375860, upload-time = "2026-10-06T15:31:49.643Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp314-cp314t-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:31befcd1ae15e6f517c1768e8c2f065ca72d195f8e91962768e922d863cb518b", size = 5991562, upload-time = "2026-10-06T15:31:51.362Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:4e26411c92fdee54816b7f3d2cb0890a5e37ca898dfeeb09376f7cefbfaf9d8d", size = 5499232, upload-time = "2026-10-06T15:31:53.041Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:0277a263f0f2afd2bd8f82fd270be16d9d39d82142ccb312236a118581b3f29d", size = 5687805, upload-time = "2026-10-06T15:31:55.619Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:edfcb5bb91f175323eff988ac110d50b385975bd3a8de7b7aff62b6cc48923f8", size = 6229047, upload-time = "2026-10-06T15:31:57.793Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp314-cp314t-win_amd64.whl", hash = "sha256:a99a8e44daa7b05b1a20920d851cf6d651d060d17f76559c7a2dd2c466ba976c", size = 5982572, upload-time = "2026-10-06T15:31:59.495Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp314-cp314t-win_arm64.whl", hash = "sha256:f212f654ca8fd5664d8367d5d03fc78853688affaf9564d91c28fc87dd7984c2", size = 5636538, upload-time = "2026-10-06T15:32:01.418Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp315-cp315t-macosx_10_12_x86_64.whl", hash = "sha256:246b3320b8907aeeb4248cc1fe48cc524656679211094d8a8aa85ae3e0d74507", size = 5856381, upload-time = "2026-10-06T15:32:03.295Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:cd0e96dd34bf76fe173a887aa7a7e8f12fdaec196f679caf9e432c3a7384188e", size = 5376045, upload-time = "2026-10-06T15:32:05.301Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp315-cp315t-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:622049b2f6e53d72e57a34405072b08872f6779478315058d9246b9c2c7deb83", size = 5991372, upload-time = "2026-10-06T15:32:07.309Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp315-cp315t-manylinux_2_28_aarch64.whl", hash = "sha256:d9353bc8bb1148771321825acd913b00ef49acce8cce68ddc24bc93d8745c10b", size = 5499185, upload-time = "2026-10-06T15:32:09.148Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:dab3b9011b870f76879ad58de3b79a7a414ca1fbf9a912b6d374bee814e32260", size = 5686760, upload-time = "2026-10-06T15:32:10.899Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:6055deca791084f521cf58fb1467eb03c426874f744041a998d2688d508ae8d6", size = 6228712, upload-time = "2026-10-06T15:32:12.891Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp315-cp315t-win_amd64.whl", hash = "sha256:66e5a6d8accf3cdeae26cfa1a181f511463116b7ffb3219b7d1fa6c2c606c875", size = 5982565, upload-time = "2026-10-06T15:32:14.601Z" },
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/jsonschema-rs/0.58.6/jsonschema_rs-0.58.6-cp315-cp315t-win_arm64.whl", hash = "sha256:758b00cd6255680cc7996b8aca7b1ecc4d97d366d2e33435c2b3cfe5026102fd", size = 5636710, upload-time = "2026-10-06T15:32:16.521Z" },
 ]
 
 [[package]]
@@ -3190,29 +3132,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ocdeployer"
-version = "5.7.11"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-dependencies = [
-    { name = "anytree" },
-    { name = "appdirs" },
-    { name = "cached-property" },
-    { name = "click" },
-    { name = "jinja2" },
-    { name = "kubernetes" },
-    { name = "ocviapy" },
-    { name = "prompter" },
-    { name = "pytz" },
-    { name = "pyyaml" },
-    { name = "sh" },
-    { name = "wait-for" },
-]
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/ocdeployer/5.7.11/ocdeployer-5.7.11.tar.gz", hash = "sha256:4f6a60ec694bd46a8e8c28b4e60030296f618b5cd0fc8c79ea8b6883156b62d2", size = 60800, upload-time = "2021-04-20T20:55:06.592Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/ocdeployer/5.7.11/ocdeployer-5.7.11-py3-none-any.whl", hash = "sha256:91279b5f6fa04aac93369a878e423f6463d4e0991b3dde315a9636c633bd8585", size = 42068, upload-time = "2021-04-20T20:55:05.529Z" },
-]
-
-[[package]]
 name = "ocviapy"
 version = "1.7.0"
 source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
@@ -3610,15 +3529,6 @@ dependencies = [
 sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/prompt-toolkit/3.0.53/prompt_toolkit-3.0.53.tar.gz", hash = "sha256:9ec8a0ad96d5c56148b3f914aa79c1564c3fde5d2e6b876e7bc327e353cf8fa6", size = 435492, upload-time = "2026-07-26T20:56:14.758Z" }
 wheels = [
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/prompt-toolkit/3.0.53/prompt_toolkit-3.0.53-py3-none-any.whl", hash = "sha256:01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2", size = 392288, upload-time = "2026-07-26T20:56:12.512Z" },
-]
-
-[[package]]
-name = "prompter"
-version = "0.3.10"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/prompter/0.3.10/prompter-0.3.10.tar.gz", hash = "sha256:07ac65696ec1ece934bd8b36cb901d36104c2be7f376cb52c695a6119d35ea9f", size = 19109, upload-time = "2015-11-15T04:45:27.208Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/prompter/0.3.10/prompter-0.3.10-py2.py3-none-any.whl", hash = "sha256:2cf1ae84255381247de1b9474e0725b2ad7ad5905954b3936c20fa03a84982b1", size = 7752, upload-time = "2015-11-15T04:44:58.529Z" },
 ]
 
 [[package]]
@@ -4130,15 +4040,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pyrate-limiter"
-version = "4.6.0"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/pyrate-limiter/4.6.0/pyrate_limiter-4.6.0.tar.gz", hash = "sha256:9530258e021193e776ff348a95106c88569e033fa43248e5fc484959ae9d4b40", size = 139338, upload-time = "2026-11-26T08:38:22.26Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/pyrate-limiter/4.6.0/pyrate_limiter-4.6.0-py3-none-any.whl", hash = "sha256:d8275519d0c8466c6fec956d804d893355afce23ffeec2b21c88b8c9930941a6", size = 60523, upload-time = "2026-11-26T08:38:20.858Z" },
-]
-
-[[package]]
 name = "pytest"
 version = "9.2.0"
 source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
@@ -4401,15 +4302,15 @@ wheels = [
 
 [[package]]
 name = "python-gitlab"
-version = "6.5.0"
+version = "9.0.0"
 source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
 dependencies = [
     { name = "requests" },
     { name = "requests-toolbelt" },
 ]
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/python-gitlab/6.5.0/python_gitlab-6.5.0.tar.gz", hash = "sha256:97553652d94b02de343e9ca92782239aa2b5f6594c5482331a9490d9d5e8737d", size = 400591, upload-time = "2025-10-17T21:40:02.89Z" }
+sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/python-gitlab/9.0.0/python_gitlab-9.0.0.tar.gz", hash = "sha256:8ab69bcdaae17adb04cb3b9574e5ec6a527ede379d84e1c4794cf3374caeddc6", size = 423455, upload-time = "2026-11-28T06:00:37.215Z" }
 wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/python-gitlab/6.5.0/python_gitlab-6.5.0-py3-none-any.whl", hash = "sha256:494e1e8e5edd15286eaf7c286f3a06652688f1ee20a49e2a0218ddc5cc475e32", size = 144419, upload-time = "2025-10-17T21:40:01.233Z" },
+    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/python-gitlab/9.0.0/python_gitlab-9.0.0-py3-none-any.whl", hash = "sha256:836872e0ec9aabb084420698fc37a122e76a0b9db27b086f12ddb921aa9099fa", size = 159676, upload-time = "2026-11-28T06:00:35.598Z" },
 ]
 
 [[package]]
@@ -4468,15 +4369,6 @@ dependencies = [
 sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/python-slugify/9.2.0/python_slugify-9.2.0.tar.gz", hash = "sha256:cee32948083476013804de1667724fb1362dacb71e47b1d5d92adf8db6ee3298", size = 69018, upload-time = "2026-11-16T19:48:49.12Z" }
 wheels = [
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/python-slugify/9.2.0/python_slugify-9.2.0-py3-none-any.whl", hash = "sha256:7298dcfc65e9ccdf834b3c398f163af0d09a9a8fc1ee6a7b2dffd8d38bfb756e", size = 17169, upload-time = "2026-11-16T19:48:48.009Z" },
-]
-
-[[package]]
-name = "pytz"
-version = "2026.6"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/pytz/2026.6/pytz-2026.6.tar.gz", hash = "sha256:3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284", size = 318520, upload-time = "2026-10-29T09:05:47.011Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/pytz/2026.6/pytz-2026.6-py2.py3-none-any.whl", hash = "sha256:7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3", size = 506321, upload-time = "2026-10-29T09:05:45.14Z" },
 ]
 
 [[package]]
@@ -4755,30 +4647,6 @@ dependencies = [
 sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/s3transfer/0.19.3/s3transfer-0.19.3.tar.gz", hash = "sha256:8326acc3d056d7f7b8a37110c7d2aea41f67e83f6ae79cd3b5fbcca34c726406", size = 166087, upload-time = "2026-10-19T19:19:49.751Z" }
 wheels = [
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/s3transfer/0.19.3/s3transfer-0.19.3-py3-none-any.whl", hash = "sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553", size = 90252, upload-time = "2026-10-19T19:19:48.309Z" },
-]
-
-[[package]]
-name = "schemathesis"
-version = "4.30.1"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-dependencies = [
-    { name = "anyio" },
-    { name = "click" },
-    { name = "harfile" },
-    { name = "hypothesis" },
-    { name = "hypothesis-graphql" },
-    { name = "jsonschema-rs" },
-    { name = "pyrate-limiter" },
-    { name = "pytest" },
-    { name = "pyyaml" },
-    { name = "requests" },
-    { name = "rich" },
-    { name = "typing-extensions" },
-    { name = "werkzeug" },
-]
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/schemathesis/4.30.1/schemathesis-4.30.1.tar.gz", hash = "sha256:f0abf5c92c8452a6a746c0d8c80fc327a9951105ce77b84339e4b73ff04999a7", size = 3037732, upload-time = "2026-10-09T21:39:06.719Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/schemathesis/4.30.1/schemathesis-4.30.1-py3-none-any.whl", hash = "sha256:5abfe8a0bd9aafea56d00ba2da4b063a89ea870433874f8ea83f0b7d1e7ced0b", size = 1066198, upload-time = "2026-10-09T21:39:03.685Z" },
 ]
 
 [[package]]
@@ -5272,18 +5140,6 @@ source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple"
 sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/websocket-client/1.9.2/websocket_client-1.9.2.tar.gz", hash = "sha256:0fcb57545848be86992e128218fd96dd87a6769ffdb1a968dff79632b85604d0", size = 84110, upload-time = "2026-08-31T14:08:40.964Z" }
 wheels = [
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/websocket-client/1.9.2/websocket_client-1.9.2-py3-none-any.whl", hash = "sha256:e1a673830a9c7bfa47b1cd3d5e4178f4c9651d80a4eab02c9c23a1c3ec6250ce", size = 95786, upload-time = "2026-08-31T14:08:39.899Z" },
-]
-
-[[package]]
-name = "werkzeug"
-version = "3.1.9"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-dependencies = [
-    { name = "markupsafe" },
-]
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/werkzeug/3.1.9/werkzeug-3.1.9.tar.gz", hash = "sha256:55ca7c70a75689be937aa27f8ff4b018f06ff4838fc73045560bf0f5a1291060", size = 940188, upload-time = "2026-09-27T18:33:41.637Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/werkzeug/3.1.9/werkzeug-3.1.9-py3-none-any.whl", hash = "sha256:6392e50c78460ba618e5b21f08a71f59c99ce99cdc6cf6e3dd7e6ccca8754fab", size = 228700, upload-time = "2026-09-27T18:33:39.685Z" },
 ]
 
 [[package]]
