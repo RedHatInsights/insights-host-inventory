@@ -10,8 +10,11 @@ from iqe.utils.k8s import apply_manifest
 from iqe.utils.k8s import cluster_client
 from iqe.utils.k8s import delete_job
 from iqe.utils.k8s import wait_for_job
+from iqe.utils.k8s import wait_for_rollout
 from kubernetes.client import ApiClient
+from kubernetes.client import AppsV1Api
 from kubernetes.client import BatchV1Api
+from kubernetes.client.exceptions import ApiException
 from kubernetes.dynamic import DynamicClient
 from kubernetes.dynamic.exceptions import NotFoundError
 from wait_for import wait_for
@@ -82,3 +85,28 @@ def run_cji_from_file(manifest_file: str) -> None:
                 )
                 with contextlib.suppress(NotFoundError):
                     resource.delete(name=name, namespace=ns)
+
+
+def delete_deployment(api_client: ApiClient, namespace: str, name: str) -> None:
+    AppsV1Api(api_client).delete_namespaced_deployment(
+        name, namespace, propagation_policy="Background"
+    )
+
+
+def wait_for_recreated_deployment(
+    api_client: ApiClient, namespace: str, name: str, timeout: int = 300
+) -> None:
+    """Wait for Clowder to recreate the deleted Deployment ``name``, then for its rollout."""
+    apps = AppsV1Api(api_client)
+
+    def exists() -> bool:
+        try:
+            apps.read_namespaced_deployment(name, namespace)
+        except ApiException as err:
+            if err.status == 404:
+                return False
+            raise
+        return True
+
+    wait_for(exists, timeout=timeout, delay=2, message=f"deployment {namespace}/{name} recreated")
+    wait_for_rollout(api_client, namespace, name, timeout=timeout)

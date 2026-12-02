@@ -4,10 +4,6 @@ from time import sleep
 
 import pytest
 from iqe.utils.k8s import cluster_client
-from iqe.utils.k8s import wait_for_rollout
-from kubernetes.client import ApiClient
-from kubernetes.client import AppsV1Api
-from kubernetes.client.exceptions import ApiException
 from sqlalchemy.orm import Session
 from urllib3.exceptions import HTTPError
 from wait_for import wait_for
@@ -16,6 +12,8 @@ from iqe_host_inventory import ApplicationHostInventory
 from iqe_host_inventory.modeling.wrappers import HostWrapper
 from iqe_host_inventory.utils.db_utils import query_hosts_by_ids
 from iqe_host_inventory.utils.db_utils import query_hosts_by_insights_id
+from iqe_host_inventory.utils.k8s_utils import delete_deployment
+from iqe_host_inventory.utils.k8s_utils import wait_for_recreated_deployment
 
 logger = logging.getLogger(__name__)
 
@@ -182,31 +180,6 @@ def test_graceful_shutdown_api(
     assert len(event_messages) == len(affected_host_ids)
     produced_host_ids = {message.host.id for message in event_messages}
     assert produced_host_ids == set(affected_host_ids)
-
-
-def delete_deployment(api_client: ApiClient, namespace: str, name: str) -> None:
-    AppsV1Api(api_client).delete_namespaced_deployment(
-        name, namespace, propagation_policy="Background"
-    )
-
-
-def wait_for_recreated_deployment(
-    api_client: ApiClient, namespace: str, name: str, timeout: int = 300
-) -> None:
-    """Wait for Clowder to recreate the deleted Deployment ``name``, then for its rollout."""
-    apps = AppsV1Api(api_client)
-
-    def exists() -> bool:
-        try:
-            apps.read_namespaced_deployment(name, namespace)
-        except ApiException as err:
-            if err.status == 404:
-                return False
-            raise
-        return True
-
-    wait_for(exists, timeout=timeout, delay=2, message=f"deployment {namespace}/{name} recreated")
-    wait_for_rollout(api_client, namespace, name, timeout=timeout)
 
 
 def async_patch_display_name(
