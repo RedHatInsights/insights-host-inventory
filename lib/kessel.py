@@ -82,6 +82,19 @@ class Kessel:
 
         return False  # Fail closed by default
 
+    def _resolve_subject_ref(
+        self, current_identity: Identity, operation: str
+    ) -> subject_reference_pb2.SubjectReference | None:
+        """Build the subject reference for the requester, or return None if the identity can't be resolved."""
+        try:
+            return principal_from_rh_identity(current_identity._asdict())
+        except ValueError as e:
+            logger.warning(
+                f"Kessel {operation}: unable to build subject from identity, denying access: {e}",
+                extra={"identity_type": current_identity.identity_type, "org_id": current_identity.org_id},
+            )
+            return None
+
     def check(
         self, current_identity: Identity, permission: KesselPermission, ids: list[str]
     ) -> tuple[bool, list[str]]:
@@ -103,10 +116,12 @@ class Kessel:
                 "ids": ids[:10] if ids else [],
             },
         )
-        try:
-            # Build the subject reference (the user making the request)
-            subject_ref = principal_from_rh_identity(current_identity._asdict())
+        # Build the subject reference (the user making the request)
+        subject_ref = self._resolve_subject_ref(current_identity, "Check")
+        if subject_ref is None:
+            return False, [str(id) for id in ids]
 
+        try:
             if len(ids) == 1:
                 # Single resource check
                 result = self._check_single_resource(subject_ref, permission, str(ids[0]))
@@ -155,10 +170,12 @@ class Kessel:
                 "ids": ids[:10] if ids else [],
             },
         )
-        try:
-            # Build the subject reference (the user making the request)
-            subject_ref = principal_from_rh_identity(current_identity._asdict())
+        # Build the subject reference (the user making the request)
+        subject_ref = self._resolve_subject_ref(current_identity, "check_for_update")
+        if subject_ref is None:
+            return False, [str(id) for id in ids]
 
+        try:
             if len(ids) == 1:
                 # Single resource update check
                 result = self._check_single_resource_for_update(subject_ref, permission, ids[0])
@@ -335,7 +352,9 @@ class Kessel:
             },
         )
 
-        subject_ref = principal_from_rh_identity(current_identity._asdict())
+        subject_ref = self._resolve_subject_ref(current_identity, "ListAllowedWorkspaces")
+        if subject_ref is None:
+            return []
 
         try:
             stream = list_workspaces(self.inventory_svc, subject=subject_ref, relation=relation)
