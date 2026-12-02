@@ -294,18 +294,18 @@ def params_to_order_by(
     elif order_by == "operating_system":
         ordering = (_order_how(Host.operating_system, order_how),) if order_how else (Host.operating_system.desc(),)  # type: ignore [attr-defined]
 
-    elif order_by == "last_check_in":
+    elif order_by == "last_check_in" or order_by == "status":
         ordering = (_order_how(Host.last_check_in, order_how),) if order_how else (Host.last_check_in.desc(),)
 
     elif order_by:
         raise ValueError(
             'Unsupported ordering column: use "updated", "display_name",'
-            ' "group_name", "operating_system" or "last_check_in"'
+            ' "group_name", "operating_system", "last_check_in" or "status"'
         )
     elif order_how:
         raise ValueError(
             "Providing ordering direction without a column is not supported."
-            " Provide order_by={updated,display_name,group_name,operating_system,last_check_in}."
+            " Provide order_by={updated,display_name,group_name,operating_system,last_check_in,status}."
         )
 
     return ordering + modified_on_ordering + (Host.id.desc(),)
