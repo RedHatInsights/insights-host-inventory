@@ -468,3 +468,23 @@ class TestUnresolvableIdentity:
         assert unauthorized_ids == ["host-1"]
         mock_logger.warning.assert_called_once()
         mock_logger.error.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda client, identity, _permission: client.ListAllowedWorkspaces(identity, "inventory_host_view"),
+            lambda client, identity, permission: client.check(identity, permission, ["host-1"]),
+            lambda client, identity, permission: client.check_for_update(identity, permission, ["host-1"]),
+        ],
+        ids=["ListAllowedWorkspaces", "check", "check_for_update"],
+    )
+    def test_unexpected_subject_error_fails_closed(
+        self, kessel_client: Kessel, test_identity: Identity, test_permission: KesselPermission, mocker, call
+    ) -> None:
+        mock_logger = mocker.patch("lib.kessel.logger")
+        mocker.patch("lib.kessel.principal_from_rh_identity", side_effect=RuntimeError("boom"))
+
+        result = call(kessel_client, test_identity, test_permission)
+
+        assert result in ([], (False, ["host-1"]))
+        mock_logger.error.assert_called_once()

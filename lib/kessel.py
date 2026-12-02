@@ -86,14 +86,23 @@ class Kessel:
         self, current_identity: Identity, operation: str
     ) -> subject_reference_pb2.SubjectReference | None:
         """Build the subject reference for the requester, or return None if the identity can't be resolved."""
+        extra = {
+            "identity_type": getattr(current_identity, "identity_type", None),
+            "org_id": getattr(current_identity, "org_id", None),
+        }
         try:
             return principal_from_rh_identity(current_identity._asdict())
         except ValueError as e:
             logger.warning(
-                f"Kessel {operation}: unable to build subject from identity, denying access: {e}",
-                extra={"identity_type": current_identity.identity_type, "org_id": current_identity.org_id},
+                f"Kessel {operation}: unable to build subject from identity, denying access: {e}", extra=extra
             )
-            return None
+        except Exception as e:
+            logger.error(
+                f"Kessel {operation}: unexpected error building subject from identity: {e}",
+                extra=extra,
+                exc_info=True,
+            )
+        return None
 
     def check(
         self, current_identity: Identity, permission: KesselPermission, ids: list[str]
