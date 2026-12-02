@@ -1,5 +1,8 @@
 import json
 from contextlib import contextmanager
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 from http import HTTPStatus
 from types import SimpleNamespace
 from unittest import mock
@@ -648,6 +651,34 @@ class TestCreateExportWithInlineConfiguration:
 
             names = [row["display_name"] for row in json.loads(captured[0])]
             assert names == ["ccc", "bbb", "aaa"]
+
+    def test_inline_config_status_sort_orders_by_last_check_in(self, flask_app, db_create_host, inventory_config):
+        captured, capture_post = _capture_posted_body()
+        with flask_app.app.app_context(), mock.patch("requests.Session.post", new=capture_post):
+            now = datetime.now(UTC)
+            host_c = db_host(display_name="ccc")
+            host_c.last_check_in = now
+            host_b = db_host(display_name="bbb")
+            host_b.last_check_in = now - timedelta(hours=2)
+            host_a = db_host(display_name="aaa")
+            host_a.last_check_in = now - timedelta(hours=1)
+            db_create_host(host=host_c)
+            db_create_host(host=host_b)
+            db_create_host(host=host_a)
+
+            assert _create_export(
+                inventory_config,
+                filters={
+                    "configuration": {
+                        "columns": [{"key": "display_name"}],
+                        "sort": {"key": "status", "direction": "asc"},
+                    }
+                },
+                x_rh_identity=es_utils.X_RH_IDENTITY_DEFAULT,
+            )
+
+            names = [row["display_name"] for row in json.loads(captured[0])]
+            assert names == ["bbb", "aaa", "ccc"]
 
     @mock.patch("app.queue.export_service._handle_export_error")
     def test_inline_config_invalid_column_returns_error(
