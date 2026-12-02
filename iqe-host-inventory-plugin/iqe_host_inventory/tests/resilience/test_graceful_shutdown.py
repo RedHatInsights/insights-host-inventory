@@ -128,12 +128,16 @@ def test_graceful_shutdown_api(
         delete_deployment(api_client, ns, host_inventory.config.inv_mq_pmin_deploy_name)
         delete_deployment(api_client, ns, host_inventory.config.inv_mq_p1_deploy_name)
         sleep(1)
-        delete_deployment(api_client, ns, host_inventory.config.inv_api_deploy_name)
+        api_deploy_uid = delete_deployment(
+            api_client, ns, host_inventory.config.inv_api_deploy_name
+        )
         sleep(1)
         logger.info("Ephemeral env will now bring the deployments back up automatically")
 
         # make sure host-inventory-service is back
-        wait_for_recreated_deployment(api_client, ns, host_inventory.config.inv_api_deploy_name)
+        wait_for_recreated_deployment(
+            api_client, ns, host_inventory.config.inv_api_deploy_name, api_deploy_uid
+        )
     if request_type == "update":
         threads_second = async_patch_display_name(
             host_inventory, host_ids_second, new_display_name
