@@ -1,9 +1,11 @@
 from contextlib import contextmanager
 
 import psycopg2
+from psycopg2 import sql
 from psycopg2.errors import DeadlockDetected
 
 from app.models import db
+from app.queue.events import EventType
 
 
 @contextmanager
@@ -75,6 +77,31 @@ def raw_db_connection():
         user=url.username,
         password=url.password,
     )
+
+
+def workspace_channel(operation: str) -> str:
+    """Return the LISTEN/NOTIFY channel name for a workspace event.
+
+    The operation must be the name of an EventType member; anything else is rejected,
+    so untrusted input can never reach a SQL statement.
+    """
+    if operation not in EventType.__members__:
+        raise ValueError(f"Invalid workspace event type: {operation!r}")
+    return f"workspace_{operation}"
+
+
+def pg_listen(cursor, channel: str) -> None:
+    # LISTEN cannot take bind parameters; the channel is quoted via sql.Identifier, not string-concatenated.
+    cursor.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel)))  # nosemgrep
+
+
+def pg_unlisten(cursor, channel: str) -> None:
+    cursor.execute(sql.SQL("UNLISTEN {}").format(sql.Identifier(channel)))  # nosemgrep
+
+
+def pg_notify(cursor, channel: str, payload: str) -> None:
+    # NOTIFY cannot take bind parameters, but pg_notify() can.
+    cursor.execute("SELECT pg_notify(%s, %s)", (channel, payload))
 
 
 def is_deadlock_error(error: Exception) -> bool:

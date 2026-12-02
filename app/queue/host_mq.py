@@ -100,7 +100,9 @@ from lib import host_app_repository
 from lib import host_repository
 from lib.db import is_deadlock_error
 from lib.db import no_expire_on_commit
+from lib.db import pg_notify
 from lib.db import raw_db_connection
+from lib.db import workspace_channel
 from lib.feature_flags import FLAG_HBI_DEDUP_IGNORE_INSIGHTS_ID
 from lib.feature_flags import FLAG_INVENTORY_REJECT_RHSM_PAYLOADS
 from lib.feature_flags import get_flag_value
@@ -1191,12 +1193,13 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
 def _pg_notify_workspace(operation: str, id: str):
     # Use a separate psycopg2 connection (not from the SQLAlchemy pool) so we don't
     # contaminate the session's connection with ISOLATION_LEVEL_AUTOCOMMIT.
+    channel = workspace_channel(operation)
     raw_conn = raw_db_connection()
     try:
         raw_conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
         cursor = raw_conn.cursor()
-        cursor.execute(f"NOTIFY workspace_{operation}, '{id}';")
-        logger.debug(f"DB notification 'workspace_{operation}' sent for workspace: {id}")
+        pg_notify(cursor, channel, str(id))
+        logger.debug(f"DB notification '{channel}' sent for workspace: {id}")
         cursor.close()
     finally:
         raw_conn.close()
