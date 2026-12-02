@@ -36,6 +36,7 @@ from app.instrumentation import rbac_group_permission_denied
 from app.instrumentation import rbac_permission_denied
 from app.logging import get_logger
 from app.logging import threadctx
+from app.security_logging import set_denied_audit_resource
 from lib.feature_flags import FLAG_HBI_INVENTORY_VIEWS_RBAC
 from lib.feature_flags import FLAG_INVENTORY_API_READ_ONLY
 from lib.feature_flags import FLAG_RBAC_V2
@@ -640,15 +641,15 @@ def access(permission: KesselPermission, id_param: str = ""):
                 if rbac_filter and "rbac_filter" in sig.parameters:
                     kwargs["rbac_filter"] = rbac_filter
                 return func(*args, **kwargs)
-            else:
-                # When permission is denied and we have an id_param, check if the resource exists
-                # If it doesn't exist, return 404 instead of 403
-                if id_param and ids and not _check_resource_exists(permission.resource_type, ids):
-                    # Include unauthorized IDs in the JSON response if available
-                    unauthorized_ids = rbac_filter.get("unauthorized_ids", []) if rbac_filter else []
-                    resource_name = permission.resource_type.name
+            if id_param and ids:
+                resource_exists = _check_resource_exists(permission.resource_type, ids)
+                unauthorized_ids = rbac_filter.get("unauthorized_ids", []) if rbac_filter else []
+                resource_name = permission.resource_type.name
+                # SEC-MON-REQ-1 EOI-8: both denial responses share the same resource identity.
+                set_denied_audit_resource(resource_name, unauthorized_ids or ids)
+                if not resource_exists:
                     raise IdsNotFoundError(resource_name, unauthorized_ids or None)
-                abort(HTTPStatus.FORBIDDEN)
+            abort(HTTPStatus.FORBIDDEN)
 
         return modified_func
 
@@ -709,6 +710,9 @@ def check_access(permission: KesselPermission, ids: list[str] | None = None) -> 
     allowed, rbac_filter = resolve_permission(current_identity, permission, ids)
 
     if not allowed:
+        unauthorized_ids = rbac_filter.get("unauthorized_ids", []) if rbac_filter else []
+        if denied_ids := unauthorized_ids or ids:
+            set_denied_audit_resource(permission.resource_type.name, denied_ids)
         abort(HTTPStatus.FORBIDDEN)
 
     return rbac_filter
@@ -867,6 +871,7 @@ def rbac_group_id_check(rbac_filter: dict, requested_ids: set) -> None:
         # id check is only called before writing to groups, permission so far is always the same
         required_permission = "inventory:groups:write"
         joined_ids = ", ".join(disallowed_ids)
+        set_denied_audit_resource(KesselResourceTypes.WORKSPACE.name, list(disallowed_ids))
         rbac_group_permission_denied(logger, joined_ids, required_permission)
         abort(
             HTTPStatus.FORBIDDEN,

@@ -6,6 +6,9 @@ from marshmallow import Schema
 from marshmallow import ValidationError
 from marshmallow import fields
 
+from app.audit import capture_audit_context
+from app.audit import guard_audit_logging
+from app.audit import log_audit_event
 from app.common import inventory_config
 from app.logging import get_logger
 from app.queue import metrics
@@ -70,6 +73,8 @@ class ExportEventSchema(Schema):
 
 
 class ExportServiceConsumer(HBIMessageConsumerBase):
+    _include_message_error_details = False  # Export message errors can contain credentials.
+
     @metrics.export_service_message_handler_time.time()
     @override
     def handle_message(
@@ -94,8 +99,6 @@ class ExportServiceConsumer(HBIMessageConsumerBase):
                 and validated_msg["data"]["resource_request"]["application"] == EXPORT_SERVICE_APPLICATION
             ):
                 logger.info("Found host-inventory application export message")
-                logger.debug("parsed_message: %s", validated_msg)
-
                 if create_export(validated_msg, inventory_config()):
                     metrics.export_service_message_handler_success.inc()
                     return OperationResult(
@@ -107,8 +110,8 @@ class ExportServiceConsumer(HBIMessageConsumerBase):
             else:
                 logger.debug("Found export message not related to host-inventory")
                 return None
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.error("Error processing host-inventory export message")
             metrics.export_service_message_handler_failure.inc()
             return None
         finally:
@@ -118,19 +121,45 @@ class ExportServiceConsumer(HBIMessageConsumerBase):
 
 @metrics.export_service_message_parsing_time.time()
 def parse_export_service_message(message):
-    parsed_message = common_message_parser(message)
+    parsed_message = common_message_parser(message, log_message_details=False)
     try:
         parsed_export_msg = ExportEventSchema().load(parsed_message)
         return parsed_export_msg
     except ValidationError as e:
-        logger.error(
-            "Input validation error while parsing export event message:%s", e, extra={"operation": parsed_message}
-        )  # logger.error is used to avoid printing out the same traceback twice
+        # SEC-MON-REQ-1 EOI-7: credential schema rejection occurs before create_export.
+        # Only target/correlation fields that passed schema validation are used;
+        # other applications and unrelated schema failures are not auth events.
+        with guard_audit_logging():
+            data_errors = e.messages.get("data", {}) if isinstance(e.messages, dict) else {}
+            resource_errors = data_errors.get("resource_request", {}) if isinstance(data_errors, dict) else {}
+            valid_event = e.valid_data if isinstance(e.valid_data, dict) else {}
+            valid_data = valid_event.get("data", {})
+            resource = valid_data.get("resource_request", {}) if isinstance(valid_data, dict) else {}
+            if (
+                valid_event.get("source") == EXPORT_EVENT_SOURCE
+                and isinstance(resource, dict)
+                and resource.get("application") == EXPORT_SERVICE_APPLICATION
+                and isinstance(resource_errors, dict)
+                and "x-rh-identity" in resource_errors
+            ):
+                export_id = resource.get("export_request_uuid")
+                log_audit_event(
+                    action="AUTHENTICATE",
+                    resource_type="export",
+                    resource_id=export_id,
+                    outcome="failure",
+                    context=capture_audit_context(request_id=str(export_id) if export_id is not None else None),
+                    reason="invalid_credentials"
+                    if "x-rh-identity" in parsed_message["data"]["resource_request"]
+                    else "missing_credentials",
+                )
+        # Raw messages and exception details may contain rejected credentials.
+        logger.error("Input validation error while parsing export event message")
 
         metrics.export_service_message_parsing_failure.labels("invalid").inc()
         raise
     except Exception:
-        logger.exception("Error parsing export event message", extra={"operation": parsed_message})
+        logger.error("Error parsing export event message")
 
         metrics.export_service_message_parsing_failure.labels("error").inc()
         raise
