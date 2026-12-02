@@ -9,7 +9,7 @@ from iqe_host_inventory.modeling.wrappers import HostMessageWrapper
 from iqe_host_inventory.modeling.wrappers import HostWrapper
 from iqe_host_inventory.utils.api_utils import raises_apierror
 from iqe_host_inventory.utils.db_utils import query_hosts_by_ids
-from iqe_host_inventory.utils.k8s_utils import run_clowd_job_invocation
+from iqe_host_inventory.utils.k8s_utils import run_cji_from_file
 from iqe_host_inventory.utils.notifications_utils import check_delete_notifications_data
 from iqe_host_inventory.utils.notifications_utils import check_delete_notifications_headers
 from iqe_host_inventory.utils.staleness_utils import create_hosts_fresh_stale_stalewarning_culled
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 def execute_reaper():
     logger.info("Executing the host reaper...")
-    run_clowd_job_invocation("start-reaper.yaml")
+    run_cji_from_file("start-reaper.yaml")
 
 
 def check_events_and_notifications(
