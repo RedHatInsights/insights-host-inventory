@@ -324,6 +324,19 @@ class TestCreateView:
         assert_response_status(response_status, 201)
         assert response_data["configuration"]["sort"]["key"] == "vulnerability:critical_cves"
 
+    def test_creates_view_with_status_sort(self, flask_client: TestClient) -> None:
+        config = {
+            "columns": [{"key": "display_name"}, {"key": "status"}],
+            "sort": {"key": "status", "direction": "asc"},
+        }
+        data = {"name": "Status Sorted View", "configuration": config}
+
+        url = build_views_url()
+        response_status, response_data = do_request(flask_client.post, url, USER_IDENTITY, data)
+
+        assert_response_status(response_status, 201)
+        assert response_data["configuration"]["sort"]["key"] == "status"
+
     def test_creates_view_with_filters(self, flask_client: TestClient) -> None:
         config = {
             "columns": [{"key": "display_name"}],

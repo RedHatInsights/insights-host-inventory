@@ -2490,7 +2490,8 @@
             "group_name",
             "updated",
             "operating_system",
-            "last_check_in"
+            "last_check_in",
+            "status"
           ]
         },
         "description": "Ordering field name"
@@ -2914,7 +2915,7 @@
         "name": "order_by",
         "in": "query",
         "required": false,
-        "description": "Ordering field for host views. Accepts standard host columns or application metrics using `app:field` format. Use together with `order_how`.\n**Host fields:** `display_name`, `group_name`, `updated`, `operating_system`, `last_check_in`\n**App fields:** See `AppSortableFields` schema for the full list of available application sort fields (e.g. `vulnerability:critical_cves`, `advisor:recommendations`).",
+        "description": "Ordering field for host views. Accepts standard host columns or application metrics using `app:field` format. Use together with `order_how`.\n**Host fields:** `display_name`, `group_name`, `updated`, `operating_system`, `last_check_in`, `status`\n**App fields:** See `AppSortableFields` schema for the full list of available application sort fields (e.g. `vulnerability:critical_cves`, `advisor:recommendations`).",
         "schema": {
           "type": "string",
           "enum": [
@@ -2923,6 +2924,7 @@
             "updated",
             "operating_system",
             "last_check_in",
+            "status",
             "advisor:recommendations",
             "advisor:incidents",
             "advisor:critical",
