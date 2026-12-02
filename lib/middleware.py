@@ -710,6 +710,9 @@ def check_access(permission: KesselPermission, ids: list[str] | None = None) -> 
     allowed, rbac_filter = resolve_permission(current_identity, permission, ids)
 
     if not allowed:
+        unauthorized_ids = rbac_filter.get("unauthorized_ids", []) if rbac_filter else []
+        if denied_ids := unauthorized_ids or ids:
+            set_denied_audit_resource(permission.resource_type.name, denied_ids)
         abort(HTTPStatus.FORBIDDEN)
 
     return rbac_filter
@@ -868,6 +871,7 @@ def rbac_group_id_check(rbac_filter: dict, requested_ids: set) -> None:
         # id check is only called before writing to groups, permission so far is always the same
         required_permission = "inventory:groups:write"
         joined_ids = ", ".join(disallowed_ids)
+        set_denied_audit_resource(KesselResourceTypes.WORKSPACE.name, list(disallowed_ids))
         rbac_group_permission_denied(logger, joined_ids, required_permission)
         abort(
             HTTPStatus.FORBIDDEN,

@@ -9,8 +9,9 @@ handler and formatter.
 ## Authentication and authorization
 
 The HTTP boundary emits one record with `outcome="failure"` for each 401, 403
-or permission denial concealed as a 404. For a known denied resource, both 403
-and 404 use the domain `resource_type` and the denied IDs as `resource_id`.
+or permission denial concealed as a 404. When the target is known, denials use
+its domain `resource_type` and the denied IDs as `resource_id` when available.
+A host facts denial rejects the whole batch and records the requested host IDs.
 Multiple IDs are separated by commas. Other 401 and 403 events use
 `resource_type="http_request"` and the request path as `resource_id`.
 Query strings, raw headers, and request bodies are excluded.
