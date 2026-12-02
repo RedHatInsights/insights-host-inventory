@@ -1,7 +1,7 @@
 # Host Based Inventory (HBI)
 
 You've arrived at the repo for the backend of the Host Based Inventory (HBI).
-If you're looking for API, integration or user documentation for HBI
+If you're looking for API, integration, or user documentation for HBI,
 please see the
 [Insights Inventory Documentation](https://url.corp.redhat.com/hbi).
 
