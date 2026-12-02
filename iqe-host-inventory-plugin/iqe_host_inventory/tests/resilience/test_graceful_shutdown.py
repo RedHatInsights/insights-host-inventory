@@ -3,8 +3,7 @@ import multiprocessing
 from time import sleep
 
 import pytest
-from ocdeployer.utils import oc
-from ocdeployer.utils import wait_for_ready
+from iqe.utils.k8s import cluster_client
 from sqlalchemy.orm import Session
 from urllib3.exceptions import HTTPError
 from wait_for import wait_for
@@ -13,6 +12,8 @@ from iqe_host_inventory import ApplicationHostInventory
 from iqe_host_inventory.modeling.wrappers import HostWrapper
 from iqe_host_inventory.utils.db_utils import query_hosts_by_ids
 from iqe_host_inventory.utils.db_utils import query_hosts_by_insights_id
+from iqe_host_inventory.utils.k8s_utils import delete_deployment
+from iqe_host_inventory.utils.k8s_utils import wait_for_recreated_deployment
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +55,9 @@ def test_graceful_shutdown_mq(
 
     # Take mq service down
     logger.info("Stopping Inventory MQ services")
-    oc("delete", f"deployment/{host_inventory.config.inv_mq_pmin_deploy_name}")
-    oc("delete", f"deployment/{host_inventory.config.inv_mq_p1_deploy_name}")
+    with cluster_client() as (api_client, ns):
+        delete_deployment(api_client, ns, host_inventory.config.inv_mq_pmin_deploy_name)
+        delete_deployment(api_client, ns, host_inventory.config.inv_mq_p1_deploy_name)
     logger.info("Ephemeral env will now bring the deployments back up automatically")
 
     hosts_insights_ids = [host["insights_id"] for host in hosts_data]
@@ -122,15 +124,20 @@ def test_graceful_shutdown_api(
         threads_first = async_delete(host_inventory, host_ids_first)
 
     logger.info("Stopping Inventory API and MQ services")
-    oc("delete", f"deployment/{host_inventory.config.inv_mq_pmin_deploy_name}")
-    oc("delete", f"deployment/{host_inventory.config.inv_mq_p1_deploy_name}")
-    sleep(1)
-    oc("delete", f"deployment/{host_inventory.config.inv_api_deploy_name}")
-    sleep(1)
-    logger.info("Ephemeral env will now bring the deployments back up automatically")
+    with cluster_client() as (api_client, ns):
+        delete_deployment(api_client, ns, host_inventory.config.inv_mq_pmin_deploy_name)
+        delete_deployment(api_client, ns, host_inventory.config.inv_mq_p1_deploy_name)
+        sleep(1)
+        api_deploy_uid = delete_deployment(
+            api_client, ns, host_inventory.config.inv_api_deploy_name
+        )
+        sleep(1)
+        logger.info("Ephemeral env will now bring the deployments back up automatically")
 
-    # make sure host-inventory-service is back
-    wait_for_ready("deployment", host_inventory.config.inv_api_deploy_name)
+        # make sure host-inventory-service is back
+        wait_for_recreated_deployment(
+            api_client, ns, host_inventory.config.inv_api_deploy_name, api_deploy_uid
+        )
     if request_type == "update":
         threads_second = async_patch_display_name(
             host_inventory, host_ids_second, new_display_name
