@@ -137,10 +137,9 @@ def test_context_without_request_does_not_reuse_thread_local_attribution():
     assert context.principal is None
 
 
-def test_formatted_output_preserves_contract_and_json_record_boundary(audit_output):
-    context = audit.capture_audit_context(
-        Identity(deepcopy(USER_IDENTITY)), request_id="request-a", user_ip="192.0.2.10"
-    )
+@pytest.mark.parametrize("user_ip,expected_ip", [("192.0.2.10", "192.0.2.10"), ("192.0.2.10, 192.0.2.11", None)])
+def test_formatted_output_preserves_contract_and_json_record_boundary(audit_output, user_ip, expected_ip):
+    context = audit.capture_audit_context(Identity(deepcopy(USER_IDENTITY)), request_id="request-a", user_ip=user_ip)
     audit.log_audit_event(
         action="UPDATE", resource_type="host", resource_id="host-a\nsecond-line", outcome="success", context=context
     )
@@ -155,7 +154,7 @@ def test_formatted_output_preserves_contract_and_json_record_boundary(audit_outp
     assert event["principal"] == USER_IDENTITY["user"]["user_id"]
     assert event["org_id"] == USER_IDENTITY["org_id"]
     assert event["request_id"] == "request-a"
-    assert event["user_ip"] == "192.0.2.10"
+    assert event["user_ip"] == expected_ip
     assert event["logger"] == "inventory.audit"
     assert event["level"] == "INFO"
     assert datetime.fromisoformat(event["timestamp"]).utcoffset().total_seconds() == 0

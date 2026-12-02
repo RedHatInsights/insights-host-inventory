@@ -79,7 +79,7 @@ def capture_audit_context(
     """Use a validated Identity or a known job/service name, never an unvalidated header.
 
     Pass org_id for automated/shared-secret operations and request_id for message work.
-    user_ip must come from an agreed trusted source; no proxy header is trusted here.
+    Pass user_ip explicitly from an agreed trusted source. Invalid values become None.
     An org-only synthetic identity and a shared secret cannot identify a human/caller.
     """
     if identity is not None and system_actor is not None:
@@ -108,13 +108,17 @@ def capture_audit_context(
 
     if request_id is None and has_request_context():
         request_id = request.headers.get("x-rh-insights-request-id")
+    try:
+        normalized_user_ip = str(ip_address(user_ip)) if user_ip else None
+    except ValueError:
+        normalized_user_ip = None
     span = trace.get_current_span().get_span_context()
     return AuditContext(
         org_id=org_id,
         principal=principal,
         principal_type=principal_type,
         request_id=request_id,
-        user_ip=str(ip_address(user_ip)) if user_ip else None,
+        user_ip=normalized_user_ip,
         trace_id=f"{span.trace_id:032x}" if span.is_valid else None,
         span_id=f"{span.span_id:016x}" if span.is_valid else None,
     )
