@@ -60,6 +60,7 @@ types-pyyaml = "*"
 types-python-dateutil = "*"
 types-requests = "*"
 types-pytz = "*"
+filelock = "==4.3.2"
 
 [requires]
 python_version = "3.12"
