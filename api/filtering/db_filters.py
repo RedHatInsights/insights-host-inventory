@@ -697,6 +697,11 @@ def _patch_filter(
     return filters, HostAppDataPatch
 
 
+# last_status values published by malware-detection (see RHINENG-23485 / RHINENG-34542).
+MALWARE_STATUS_MATCHED = "Matched"
+MALWARE_STATUS_NOT_MATCHED = "Not Matched"
+
+
 def _malware_filter(
     last_scan_result: list[str] | None,
     last_scan_start: str | None,
@@ -705,9 +710,12 @@ def _malware_filter(
     """Build filters for last_scan_result and the last_scan time bounds.
 
     Result values are OR. The time bounds are AND with the result when both are set.
-    present is last_matches > 0. not_present is a published row with last_matches == 0.
+    present is a recorded scan whose result matched (last_status 'Matched' with a last_scan).
+    not_present is a recorded scan whose result did not match (last_status 'Not Matched' with a
+    last_scan); last_matches may still be > 0 from unreviewed earlier hits.
     not_scanned is the absence of a malware row (host_id IS NULL).
-    A null last_matches matches neither present nor not_present.
+    A malware row with no last_scan (the RHINENG-34542 fallback) matches none of present,
+    not_present, or not_scanned.
     A null last_scan matches neither time bound.
 
     Returns:
@@ -719,9 +727,19 @@ def _malware_filter(
         result_conditions = []
         for result in last_scan_result:
             if result == "present":
-                result_conditions.append(HostAppDataMalware.last_matches > 0)
+                result_conditions.append(
+                    and_(
+                        HostAppDataMalware.last_status == MALWARE_STATUS_MATCHED,
+                        HostAppDataMalware.last_scan.isnot(None),
+                    )
+                )
             elif result == "not_present":
-                result_conditions.append(HostAppDataMalware.last_matches == 0)
+                result_conditions.append(
+                    and_(
+                        HostAppDataMalware.last_status == MALWARE_STATUS_NOT_MATCHED,
+                        HostAppDataMalware.last_scan.isnot(None),
+                    )
+                )
             elif result == "not_scanned":
                 result_conditions.append(HostAppDataMalware.host_id.is_(None))
         if result_conditions:

@@ -1476,7 +1476,9 @@ class TestGetHostsToExportWithColumns:
         with flask_app.app.app_context():
             scanned = db_create_host(host=db_host(display_name="matches"))
             db_create_host(host=db_host(display_name="not-scanned"))
-            db_create_host_app_data(str(scanned.id), "test", "malware", last_matches=2)
+            db_create_host_app_data(
+                str(scanned.id), "test", "malware", last_status="Matched", last_matches=2, last_scan=datetime.now(UTC)
+            )
             identity = Identity(USER_IDENTITY)
 
             cases = [
