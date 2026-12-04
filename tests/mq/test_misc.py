@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 from connexion import FlaskApp
 from pytest_mock import MockerFixture
+from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -35,6 +36,7 @@ from tests.helpers.db_utils import minimal_db_host
 from tests.helpers.mq_utils import FakeMessage
 from tests.helpers.mq_utils import generate_kessel_workspace_message
 from tests.helpers.mq_utils import wrap_message
+from tests.helpers.outbox_utils import capture_outbox_calls
 from tests.helpers.test_utils import OWNER_ID
 from tests.helpers.test_utils import SYSTEM_IDENTITY
 from tests.helpers.test_utils import USER_IDENTITY
@@ -419,20 +421,24 @@ def test_batch_mq_do_dedup_within_batch(
     fake_consumer = mocker.Mock(**{"consume.side_effect": [[FakeMessage(message=msg) for msg in msgs]]})
 
     consumer = IngressMessageConsumer(fake_consumer, flask_app, event_producer, mocker.Mock())
-    consumer.event_loop(mocker.Mock(side_effect=(False, True)))
+    with capture_outbox_calls("lib.outbox_repository.write_event_to_outbox", passthrough=True) as outbox:
+        consumer.event_loop(mocker.Mock(side_effect=(False, True)))
 
     # Check that only 1 host was created and it contains data from both messages
     db_hosts = db_get_hosts_by_subman_id(subman_id)
     assert len(db_hosts) == 1
     assert db_hosts[0].fqdn == host1["fqdn"]
     assert db_hosts[0].subscription_manager_id == host2["subscription_manager_id"]
+    assert [entry["event_type"] for entry in outbox] == [EventType.created, EventType.updated]
+    assert {entry["host_id"] for entry in outbox} == {str(db_hosts[0].id)}
 
 
+@pytest.mark.parametrize("flush_fails", [False, True])
 def test_batch_mq_two_different_hosts(
     mocker: MockerFixture,
-    event_producer: EventProducer,
     flask_app: FlaskApp,
     db_get_hosts_by_display_name: Callable[[str], list[Host]],
+    flush_fails: bool,
 ):
     """This test sends 2 kafka payloads for different hosts in one MQ batch and checks that
     2 different hosts are created.
@@ -462,8 +468,34 @@ def test_batch_mq_two_different_hosts(
 
     fake_consumer = mocker.Mock(**{"consume.side_effect": [[FakeMessage(message=msg) for msg in msgs]]})
 
-    consumer = IngressMessageConsumer(fake_consumer, flask_app, event_producer, mocker.Mock())
-    consumer.event_loop(mocker.Mock(side_effect=(False, True)))
+    producer = mocker.Mock()
+    consumer = IngressMessageConsumer(fake_consumer, flask_app, producer, mocker.Mock())
+    inserts = []
+
+    def capture_inserts(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement.startswith("INSERT INTO hbi.hosts "):
+            inserts.append(statement)
+            if flush_fails:
+                raise IntegrityError(statement, None, RuntimeError("test flush failure"))
+
+    with flask_app.app.app_context():
+        engine = db.engine
+        event.listen(engine, "before_cursor_execute", capture_inserts)
+        try:
+            if flush_fails:
+                with pytest.raises(IntegrityError, match="test flush failure"):
+                    consumer._process_batch()
+            else:
+                consumer._process_batch()
+        finally:
+            event.remove(engine, "before_cursor_execute", capture_inserts)
+
+    assert len(inserts) == 1
+    if flush_fails:
+        assert not db_get_hosts_by_display_name(display_name)
+        producer.write_event.assert_not_called()
+        fake_consumer.commit.assert_not_called()
+        return
 
     # Check that 2 different hosts have the same display_name
     db_hosts = db_get_hosts_by_display_name(display_name)
