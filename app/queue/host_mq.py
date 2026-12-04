@@ -119,6 +119,17 @@ MAX_RETRIES = 5
 SYSTEM_IDENTITY = {"auth_type": "cert-auth", "system": {"cert_type": "system"}, "type": "System"}
 
 
+class InventoryEventDeliveryError(RuntimeError):
+    """Raised when the consumer cannot publish a committed host change."""
+
+
+def _mark_span_error(span, exc: Exception) -> None:
+    """Record an error on a span if it's recording."""
+    if span and span.is_recording():
+        span.set_status(StatusCode.ERROR, str(exc))
+        span.record_exception(exc)
+
+
 class NullConsumer:
     # ruff: noqa: ARG002
     """Mock consumer that doesn't consume messages when in replica cluster"""
@@ -321,7 +332,7 @@ class HBIMessageConsumerBase:
         for result in self.processed_rows:
             if isinstance(result, OperationResult) and result.otel_span is not None:
                 if error:
-                    self._mark_span_error(result.otel_span, error)
+                    _mark_span_error(result.otel_span, error)
                 result.otel_span.end()
                 result.otel_span = None
 
@@ -339,12 +350,6 @@ class HBIMessageConsumerBase:
         }
         attrs.update(extra)
         return attrs
-
-    def _mark_span_error(self, span, exc: Exception) -> None:
-        """Record an error on a span if it's recording."""
-        if span and span.is_recording():
-            span.set_status(StatusCode.ERROR, str(exc))
-            span.record_exception(exc)
 
     def _extract_producer_context(self, msg: Message) -> OtelContext | None:
         """Extract W3C trace context from Kafka message headers.
@@ -513,7 +518,7 @@ class HBIMessageConsumerBase:
     def _record_processing_error(self, span, msg: Message, start_ns: int, exc: Exception) -> None:
         """Record error on live span or emit retroactive error span."""
         if span is not None:
-            self._mark_span_error(span, exc)
+            _mark_span_error(span, exc)
         else:
             self._emit_error_span(msg, start_ns, exc)
 
@@ -523,7 +528,7 @@ class HBIMessageConsumerBase:
             return
         end_ns = time.time_ns()
         span = self._create_retroactive_span(msg, start_ns, **{"hbi.error": True})
-        self._mark_span_error(span, exc)
+        _mark_span_error(span, exc)
         span.end(end_time=end_ns)
 
     def _consume_valid_messages(self) -> list:
@@ -590,7 +595,7 @@ class HBIMessageConsumerBase:
                 try:
                     self._run_batch(valid_messages)
                 except Exception as exc:
-                    self._mark_span_error(batch_span, exc)
+                    _mark_span_error(batch_span, exc)
                     raise
 
     def _run_batch(self, valid_messages: list) -> None:
@@ -1453,7 +1458,11 @@ def cache_ingested_system(output_host: dict, insights_id: str | None, *, created
 
 
 def write_add_update_event_message(
-    event_producer: EventProducer, notification_event_producer: EventProducer, result: OperationResult
+    event_producer: EventProducer,
+    notification_event_producer: EventProducer,
+    result: OperationResult,
+    *,
+    require_delivery: bool = False,
 ):
     if result.event_type is None or result.platform_metadata is None:
         # This should never happen, but OperationResult allows None values for these fields.
@@ -1486,7 +1495,17 @@ def write_add_update_event_message(
             tracker_ctx._success_status_msg = "skipped – host deleted before event production"
             return
 
-        published = event_producer.write_event(event, str(result.row.id), headers, wait=True)
+        host_id = str(result.row.id)
+        try:
+            published = event_producer.write_event(event, host_id, headers, wait=True)
+        except Exception as exc:
+            if require_delivery:
+                raise InventoryEventDeliveryError(f"Failed to send Inventory event for host {host_id}") from exc
+            raise
+
+        if published is False and require_delivery:
+            raise InventoryEventDeliveryError(f"Kafka did not acknowledge Inventory event for host {host_id}")
+
         if published is True:
             result.record_ingestion_completion("hbi", "processing", time.time_ns())
 
@@ -1520,10 +1539,17 @@ def write_message_batch(
         if result is not None:
             try:
                 with use_otel_context(result.otel_context):
-                    write_add_update_event_message(event_producer, notification_event_producer, result)
+                    write_add_update_event_message(
+                        event_producer, notification_event_producer, result, require_delivery=True
+                    )
             except Exception as exc:
                 metrics.ingress_message_handler_failure.inc()
                 logger.exception("Error while producing message", exc_info=exc)
+                if isinstance(exc, InventoryEventDeliveryError):
+                    _mark_span_error(result.otel_span, exc)
+                    # Stop consuming before a later commit can skip this input.
+                    # The next consumer can replay it from the committed offset.
+                    raise
 
 
 def initialize_thread_local_storage(

@@ -4,6 +4,7 @@ from collections.abc import Generator
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
+from unittest.mock import MagicMock
 from uuid import UUID
 
 import pytest
@@ -181,6 +182,17 @@ def notification_kafka_producer(mocker):
 def event_producer(flask_app: FlaskApp, kafka_producer) -> Generator[EventProducer]:  # noqa: ARG001
     config = flask_app.app.config["INVENTORY_CONFIG"]
     flask_app.app.event_producer = EventProducer(config, config.event_topic)
+    broker = kafka_producer.return_value
+
+    def acknowledge():
+        callback = broker.produce.call_args.kwargs["callback"]
+        message = MagicMock()
+        message.value.return_value = broker.produce.call_args.kwargs["value"]
+        message.topic.return_value = config.event_topic
+        callback(None, message)
+        return 0
+
+    broker.flush.side_effect = acknowledge
     yield flask_app.app.event_producer
     flask_app.app.event_producer = None
 

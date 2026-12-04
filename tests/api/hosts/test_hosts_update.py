@@ -10,7 +10,6 @@ import pytest
 
 from app.auth.identity import from_auth_header
 from app.models import db
-from app.queue.event_producer import MessageDetails
 from app.serialization import deserialize_canonical_facts
 from app.serialization import serialize_canonical_facts
 from tests.helpers.api_utils import HOST_WRITE_ALLOWED_RBAC_RESPONSE_FILES
@@ -360,11 +359,17 @@ def test_event_producer_instrumentation(mocker, event_producer, db_create_host, 
     url = build_hosts_url(host_list_or_id=created_host.id)
 
     mocked_callback_function = mocker.patch(f"app.queue.event_producer.{patched_function}")
-    headers = MagicMock()
-    message = MagicMock()
+    broker = event_producer._kafka_producer
 
-    msgdet = MessageDetails(topic=None, event=message, headers=headers, key=created_host.id)
-    event_producer._kafka_producer.produce.return_effects = msgdet.on_delivered(error, message)
+    def acknowledge():
+        record = broker.produce.call_args.kwargs
+        message = MagicMock()
+        message.value.return_value = record["value"]
+        message.topic.return_value = record["topic"]
+        record["callback"](error, message)
+        return 0
+
+    broker.flush.side_effect = acknowledge
 
     patch_doc = {"display_name": "patch_event_test"}
 

@@ -251,7 +251,23 @@ def test_hbi_completion_requires_commit_and_broker_ack(completion_consumer, monk
     producer._kafka_producer.flush.side_effect = acknowledge
     if outcome == "enqueue_error":
         producer._kafka_producer.produce.side_effect = RuntimeError("enqueue failed")
-    consumer._run_batch([message([str(host_id)])])
+    if outcome in ("delivery_error", "enqueue_error"):
+        consumer.consumer.consume.return_value = [message([str(host_id)])]
+        consumer.consumer.consume.return_value[0].error.return_value = None
+        with pytest.raises(host_mq.InventoryEventDeliveryError, match=str(host_id)):
+            consumer.event_loop(MagicMock(side_effect=(False, True)))
+        consumer.consumer.consume.assert_called_once()
+        consumer.consumer.commit.assert_not_called()
+        host_mq.db.session.commit.assert_called_once()
+        host_mq.db.session.rollback.assert_not_called()
+        result.success_logger.assert_not_called()
+        host_mq.cache_ingested_system.assert_not_called()
+        [span] = exporter.get_finished_spans()
+        assert span.context.trace_id == 1
+        assert span.attributes["rh.request_id"] == "request-A"
+        assert span.status.status_code == StatusCode.ERROR
+    else:
+        consumer._run_batch([message([str(host_id)])])
     events = completions(exporter)
     assert len(events) == (1 if outcome == "ack" else 0)
     if outcome == "reporting_error":
