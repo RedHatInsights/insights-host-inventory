@@ -6,13 +6,13 @@ cat <<EOF >> ${hermetic_builds_dir}/requirements-build.in
 pipenv==2025.0.4
 wheel==0.45.1
 flit_core<4,>=3.8
-virtualenv>=20.24.2
+virtualenv>=21.15.14
 hatch-vcs==0.4.0
 hatchling==1.27.0
 calver==2025.4.17
 tomli==2.0.2
 setuptools-scm==8.2.1
-filelock<4,>=3.12.2
+filelock>=4.2.1,<5
 dumb-init==1.2.5.post1
 pdm-backend==2.4.3
 coherent-licensed==0.3.0
