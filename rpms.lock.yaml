@@ -1667,7 +1667,7 @@ arches:
     name: zstd
     evr: 1.5.5-1.el9
   module_metadata:
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/repodata/7c31c8f2e92dcda9c83bf06b7b227fda30aeb18dc0b8e37c9b36fc01fa886c70-modules.yaml.gz
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/repodata/fc9d3c72febd87c7fa679cab8eb1bf3ff16a7aeb0fa95976c44d6d91de819955-modules.yaml.gz
     repoid: rhel-9-for-x86_64-appstream-rpms
     size: 90278
-    checksum: sha256:7c31c8f2e92dcda9c83bf06b7b227fda30aeb18dc0b8e37c9b36fc01fa886c70
+    checksum: sha256:fc9d3c72febd87c7fa679cab8eb1bf3ff16a7aeb0fa95976c44d6d91de819955
