@@ -25,6 +25,8 @@ from lib.feature_flags import FLAG_FALLBACK_VALUES
 from lib.feature_flags import UNLEASH
 from lib.feature_flags import get_flag_value
 from lib.feature_flags import get_flag_value_and_fallback
+from lib.feature_flags import init_unleash_app
+from lib.feature_flags import shutdown_unleash
 from tests.helpers.test_utils import SYSTEM_IDENTITY
 from tests.helpers.test_utils import generate_uuid
 from utils.deploy import main as deploy
@@ -226,6 +228,54 @@ def test_feature_uninitialized_fallback(_enable_unleash):
         flag_value, using_fallback = get_flag_value_and_fallback(TEST_FEATURE_FLAG, {})
         assert not flag_value
         assert using_fallback
+
+
+@patch("lib.feature_flags._shutdown_registered", False)
+@patch.object(UNLEASH, "client", None)
+@patch("lib.feature_flags.threading._register_atexit")
+@patch.object(UNLEASH, "init_app")
+def test_init_unleash_app_registers_shutdown_once(init_app_mock, register_atexit_mock):
+    init_unleash_app("app")
+    init_unleash_app("app")
+
+    assert init_app_mock.call_count == 2
+    register_atexit_mock.assert_called_once_with(shutdown_unleash)
+
+
+@patch("lib.feature_flags.threading._register_atexit")
+def test_init_unleash_app_destroys_previous_client(register_atexit_mock):  # noqa: ARG001
+    previous_client = MagicMock()
+    new_client = MagicMock()
+
+    def init_app(_app):
+        UNLEASH.client = new_client
+
+    with patch.object(UNLEASH, "client", previous_client), patch.object(UNLEASH, "init_app", side_effect=init_app):
+        init_unleash_app("app")
+        assert UNLEASH.client is new_client
+
+    previous_client.destroy.assert_called_once()
+    new_client.destroy.assert_not_called()
+
+
+def test_shutdown_unleash_destroys_client():
+    unleash_mock = MagicMock()
+    with patch.object(UNLEASH, "client", unleash_mock):
+        shutdown_unleash()
+    unleash_mock.destroy.assert_called_once()
+
+
+def test_shutdown_unleash_uninitialized():
+    with patch.object(UNLEASH, "client", None):
+        shutdown_unleash()
+
+
+def test_shutdown_unleash_swallows_errors():
+    unleash_mock = MagicMock()
+    unleash_mock.destroy.side_effect = RuntimeError("boom")
+    with patch.object(UNLEASH, "client", unleash_mock):
+        shutdown_unleash()
+    unleash_mock.destroy.assert_called_once()
 
 
 def test_make_system_cache_key_invalid():
