@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Mapping
 
 from flask_unleash import Unleash
@@ -8,6 +9,7 @@ from app.logging import get_logger
 
 UNLEASH = Unleash()
 logger = get_logger(__name__)
+_shutdown_registered = False
 
 FLAG_INVENTORY_API_READ_ONLY = "hbi.api.read-only"
 FLAG_RBAC_WORKSPACES = "platform.rbac.workspaces"
@@ -59,7 +61,26 @@ class SchemaStrategy:
 
 
 def init_unleash_app(app):
+    global _shutdown_registered
+
     UNLEASH.init_app(app)
+
+    # Unleash runs its jobs on a daemon APScheduler thread. At interpreter exit, concurrent.futures
+    # shuts down all thread pools before joining non-daemon threads, so that scheduler thread keeps
+    # firing and logs "cannot schedule new futures after shutdown". threading._register_atexit
+    # callbacks run in reverse registration order, so this runs before concurrent.futures' own
+    # hook; a regular atexit.register would run too late.
+    if not _shutdown_registered:
+        threading._register_atexit(shutdown_unleash)
+        _shutdown_registered = True
+
+
+def shutdown_unleash():
+    if UNLEASH.client:
+        try:
+            UNLEASH.client.destroy()
+        except Exception:
+            logger.exception("Error shutting down Unleash client")
 
 
 # Raise an error if the toggle is not found on the configured Unleash server.
