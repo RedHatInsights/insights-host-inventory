@@ -1528,6 +1528,7 @@ components:
           - updated
           - operating_system
           - last_check_in
+          - status
       description: Ordering field name
     tagOrderByParam:
       name: order_by
@@ -1992,7 +1993,7 @@ components:
         Ordering field for host views. Accepts standard host columns or application
         metrics using `app:field` format. Use together with `order_how`.
 
-        **Host fields:** `display_name`, `group_name`, `updated`, `operating_system`, `last_check_in`
+        **Host fields:** `display_name`, `group_name`, `updated`, `operating_system`, `last_check_in`, `status`
 
         **App fields:** See `AppSortableFields` schema for the full list of available
         application sort fields (e.g. `vulnerability:critical_cves`, `advisor:recommendations`).
@@ -2005,6 +2006,7 @@ components:
           - updated
           - operating_system
           - last_check_in
+          - status
           # App fields
           - advisor:recommendations
           - advisor:incidents
