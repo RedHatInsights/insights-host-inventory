@@ -226,6 +226,7 @@ def test_feature_uninitialized_fallback(_enable_unleash):
 
 
 @patch("lib.feature_flags._shutdown_registered", False)
+@patch.object(UNLEASH, "client", None)
 @patch("lib.feature_flags.threading._register_atexit")
 @patch.object(UNLEASH, "init_app")
 def test_init_unleash_app_registers_shutdown_once(init_app_mock, register_atexit_mock):
@@ -234,6 +235,22 @@ def test_init_unleash_app_registers_shutdown_once(init_app_mock, register_atexit
 
     assert init_app_mock.call_count == 2
     register_atexit_mock.assert_called_once_with(shutdown_unleash)
+
+
+@patch("lib.feature_flags.threading._register_atexit")
+def test_init_unleash_app_destroys_previous_client(register_atexit_mock):  # noqa: ARG001
+    previous_client = MagicMock()
+    new_client = MagicMock()
+
+    def init_app(_app):
+        UNLEASH.client = new_client
+
+    with patch.object(UNLEASH, "client", previous_client), patch.object(UNLEASH, "init_app", side_effect=init_app):
+        init_unleash_app("app")
+        assert UNLEASH.client is new_client
+
+    previous_client.destroy.assert_called_once()
+    new_client.destroy.assert_not_called()
 
 
 def test_shutdown_unleash_destroys_client():

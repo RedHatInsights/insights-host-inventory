@@ -63,6 +63,9 @@ class SchemaStrategy:
 def init_unleash_app(app):
     global _shutdown_registered
 
+    # Re-initializing replaces UNLEASH.client, so stop the existing client's scheduler first;
+    # otherwise it would keep running and never be shut down.
+    shutdown_unleash()
     UNLEASH.init_app(app)
 
     # Unleash runs its jobs on a daemon APScheduler thread. At interpreter exit, concurrent.futures
