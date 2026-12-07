@@ -5540,9 +5540,9 @@
                   "image_digest": {
                     "description": "Digest of the image",
                     "type": "string",
-                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223, sha256:92e476435ced1c148350c660b09c744717defbd300a15d33deda5b50ad6b21a0",
-                    "maxLength": 128,
-                    "pattern": "^(sha256\\:)[a-fA-F0-9]{64}$"
+                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223",
+                    "maxLength": 135,
+                    "pattern": "^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$"
                   },
                   "cached_image": {
                     "description": "Name of the image",
@@ -5554,9 +5554,9 @@
                   "cached_image_digest": {
                     "description": "Digest of the image",
                     "type": "string",
-                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223, sha256:92e476435ced1c148350c660b09c744717defbd300a15d33deda5b50ad6b21a0",
-                    "maxLength": 128,
-                    "pattern": "^(sha256\\:)[a-fA-F0-9]{64}$"
+                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223",
+                    "maxLength": 135,
+                    "pattern": "^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$"
                   }
                 }
               },
@@ -5573,9 +5573,9 @@
                   "image_digest": {
                     "description": "Digest of the image",
                     "type": "string",
-                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223, sha256:92e476435ced1c148350c660b09c744717defbd300a15d33deda5b50ad6b21a0",
-                    "maxLength": 128,
-                    "pattern": "^(sha256\\:)[a-fA-F0-9]{64}$"
+                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223",
+                    "maxLength": 135,
+                    "pattern": "^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$"
                   },
                   "cached_image": {
                     "description": "Name of the image",
@@ -5587,9 +5587,9 @@
                   "cached_image_digest": {
                     "description": "Digest of the image",
                     "type": "string",
-                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223, sha256:92e476435ced1c148350c660b09c744717defbd300a15d33deda5b50ad6b21a0",
-                    "maxLength": 128,
-                    "pattern": "^(sha256\\:)[a-fA-F0-9]{64}$"
+                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223",
+                    "maxLength": 135,
+                    "pattern": "^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$"
                   }
                 }
               },
@@ -5606,9 +5606,9 @@
                   "image_digest": {
                     "description": "Digest of the image",
                     "type": "string",
-                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223, sha256:92e476435ced1c148350c660b09c744717defbd300a15d33deda5b50ad6b21a0",
-                    "maxLength": 128,
-                    "pattern": "^(sha256\\:)[a-fA-F0-9]{64}$"
+                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223",
+                    "maxLength": 135,
+                    "pattern": "^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$"
                   },
                   "cached_image": {
                     "description": "Name of the image",
@@ -5620,9 +5620,9 @@
                   "cached_image_digest": {
                     "description": "Digest of the image",
                     "type": "string",
-                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223, sha256:92e476435ced1c148350c660b09c744717defbd300a15d33deda5b50ad6b21a0",
-                    "maxLength": 128,
-                    "pattern": "^(sha256\\:)[a-fA-F0-9]{64}$"
+                    "example": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223",
+                    "maxLength": 135,
+                    "pattern": "^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$"
                   }
                 }
               }
