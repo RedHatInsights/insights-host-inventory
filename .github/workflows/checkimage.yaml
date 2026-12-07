@@ -25,8 +25,12 @@ jobs:
 
       - name: Check change
         run: |
-          base=$(grep -Po '(?<=FROM )[^\s]+' Dockerfile | tail -1)
-          skopeo inspect "docker://$base" | jq .Digest --raw-output > .baseimagedigest
+          set -euo pipefail
+          base=$(grep -Po '(?<=FROM )[^\s@]+' Dockerfile | tail -1)
+          digest=$(skopeo inspect "docker://$base" | jq .Digest --raw-output)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Unexpected digest: $digest"; exit 1; }
+          echo "$digest" > .baseimagedigest
+          sed -i -E "s|^(FROM ${base//./\\.})(@sha256:[0-9a-f]{64})?(\s.*)?$|\1@${digest}\3|" Dockerfile Dockerfile.upstream
 
       - name: Create pull request
         id: cpr
