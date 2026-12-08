@@ -2853,7 +2853,7 @@
         "required": false,
         "style": "form",
         "explode": true,
-        "description": "Filters hosts by Malware last scan result. Repeat the parameter for multiple values (last_scan_result=present&last_scan_result=not_scanned). Values are OR. present matches last_matches greater than 0. not_present matches a published Malware row with last_matches equal to 0. not_scanned matches hosts with no Malware data.",
+        "description": "Filters hosts by Malware last scan result. Repeat the parameter for multiple values (last_scan_result=present&last_scan_result=not_scanned). Values are OR. present matches hosts whose last scan matched. not_present matches hosts whose last scan did not match. not_scanned matches hosts with no Malware data. Malware rows with no recorded scan match none of these values.",
         "schema": {
           "type": "array",
           "items": {
@@ -6513,7 +6513,7 @@
             ]
           },
           "last_scan_result": {
-            "description": "Filter by Malware last scan result. Values are OR. present matches last_matches greater than 0. not_present matches a published row with last_matches equal to 0. not_scanned matches hosts with no Malware data.",
+            "description": "Filter by Malware last scan result. Values are OR. present matches hosts whose last scan matched. not_present matches hosts whose last scan did not match. not_scanned matches hosts with no Malware data. Malware rows with no recorded scan match none of these values.",
             "type": "array",
             "items": {
               "type": "string",
