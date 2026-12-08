@@ -34,6 +34,19 @@
       "automerge": true
     },
     {
+      "description": "Automerge digest updates of the pinned runtime base image",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "registry.access.redhat.com/ubi10/ubi-minimal"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
       "description": "Keep Python dependency PR volume consistent with the former Dependabot limit",
       "matchManagers": [
         "pep621"
