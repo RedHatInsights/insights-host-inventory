@@ -48,7 +48,7 @@ HOST_COLUMNS = [
     "reporter",
     "per_reporter_staleness",
 ]
-GROUP_COLUMNS = ["id", "account", "org_id", "name", "created_on", "modified_on"]
+GROUP_COLUMNS = ["id", "account", "org_id", "name", "created_on", "modified_on", "ungrouped"]
 TIMESTAMP = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
 
@@ -97,9 +97,6 @@ def _group_values(**values):
         "name": "schema-test",
         "created_on": TIMESTAMP,
         "modified_on": TIMESTAMP,
-        # Not part of IQE's independent mapping. The model lacks the migration's
-        # server default for this newer required column, so supply test scaffolding.
-        "ungrouped": False,
         **values,
     }
 
@@ -179,7 +176,7 @@ def test_raw_group_round_trip(raw_db, maximum_lengths):
         .mappings()
         .one()
     )
-    assert dict(row) == {key: values.get(key) for key in GROUP_COLUMNS}
+    assert dict(row) == {"account": None, **values, "ungrouped": False}
 
 
 def test_raw_association_accepts_independent_group_org(raw_db):
