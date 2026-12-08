@@ -12,6 +12,19 @@ def _tags_to_string(tags_arr):
     return f"{tags_str}"
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def neutralize_formula(value):
+    """Prefix a leading spreadsheet formula marker with ``'`` so Excel/Sheets treat it as text.
+
+    Only strings are affected; use for untrusted values (e.g. host tags) written to CSV.
+    """
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
 def _csv_cell(value):
     if isinstance(value, dict):
         return json.dumps(value)

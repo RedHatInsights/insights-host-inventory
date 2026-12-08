@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections import Counter
 from collections.abc import Iterator
 from http import HTTPStatus
 from typing import Any
@@ -30,6 +31,8 @@ from app.models.host_app_data import get_app_data_models
 from app.serialization import _EXPORT_SERVICE_FIELDS
 from app.serialization import ALWAYS_INCLUDED_EXPORT_FIELDS
 from app.serialization import CORE_VIEW_FIELDS_TO_EXPORT_FIELDS
+from app.serialization import TAG_COLUMN_PREFIX
+from app.serialization import parse_tag_column_key
 from lib import metrics
 from lib.kessel import get_kessel_oauth2_credentials
 from lib.middleware import get_allowed_app_services
@@ -39,6 +42,7 @@ from lib.views_repository import ViewPermissionError
 from lib.views_repository import get_view_by_id
 from utils.json_to_csv import export_csv_header
 from utils.json_to_csv import export_host_to_csv_row
+from utils.json_to_csv import neutralize_formula
 
 logger = get_logger(__name__)
 
@@ -230,12 +234,12 @@ def resolve_export_columns(
     app_data_fields: dict[str, list[str]] = {}
 
     for col in _expand_view_columns(view_columns):
-        # Tag values are a later export.
-        if is_tag_column_key(col.get("key") or ""):
-            continue
         key = col.get("key") or ""
 
-        if key in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS:
+        if is_tag_column_key(key):
+            if key not in export_fields:
+                export_fields.append(key)
+        elif key in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS:
             for field in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS[key]:
                 if field not in export_fields:
                     export_fields.append(field)
@@ -259,6 +263,31 @@ def resolve_export_columns(
             export_fields.append(field)
 
     return export_fields, app_data_fields
+
+
+def export_column_headers(export_fields: list[str]) -> list[str]:
+    """Header (CSV) / property name (JSON) for each export field.
+
+    A tag column is headed by its bare tag key, like the table. Unlike the table
+    (which shows the namespace in a tooltip), an export can't tell same-key tags
+    apart, so a header that would collide with another column's falls back to
+    ``<namespace>/<key>``, then to the full ``tag:`` column key. Either way no
+    column is silently overwritten.
+    """
+    candidates = [
+        [parse_tag_column_key(field)[1], field.removeprefix(TAG_COLUMN_PREFIX), field]
+        if is_tag_column_key(field)
+        else [field]
+        for field in export_fields
+    ]
+    headers = [options[0] for options in candidates]
+    for level in (1, 2):
+        counts = Counter(headers)
+        headers = [
+            options[min(level, len(options) - 1)] if counts[header] > 1 else header
+            for options, header in zip(candidates, headers, strict=True)
+        ]
+    return headers
 
 
 def _format_compliance_policies(policies: Any) -> str | None:
@@ -334,6 +363,8 @@ class _StreamingExportBody:
         self._export_format = export_format.lower()
         self._export_fields = export_fields or _EXPORT_SERVICE_FIELDS
         self._custom_fields = export_fields is not None
+        self._headers = export_column_headers(self._export_fields)
+        self._tag_fields = {field for field in self._export_fields if is_tag_column_key(field)}
         self.host_count = 0
 
     def __iter__(self):
@@ -346,20 +377,31 @@ class _StreamingExportBody:
                     yield b","
                 first = False
                 if self._custom_fields:
-                    yield json.dumps({field: host.get(field) for field in self._export_fields}).encode("utf-8")
+                    row = {
+                        header: host.get(field)
+                        for header, field in zip(self._headers, self._export_fields, strict=True)
+                    }
+                    yield json.dumps(row).encode("utf-8")
                 else:
                     yield json.dumps(host).encode("utf-8")
             yield b"]"
         elif self._export_format == "csv":
-            yield export_csv_header(self._export_fields).encode("utf-8")
+            # Tag keys and values are reporter-supplied, so keep spreadsheets from evaluating them.
+            csv_headers = [
+                neutralize_formula(header) if field in self._tag_fields else header
+                for header, field in zip(self._headers, self._export_fields, strict=True)
+            ]
+            yield export_csv_header(csv_headers).encode("utf-8")
             for host in self._host_iter:
                 self.host_count += 1
+                if self._tag_fields:
+                    host = {**host, **{field: neutralize_formula(host.get(field)) for field in self._tag_fields}}
                 yield export_host_to_csv_row(host, self._export_fields).encode("utf-8")
         else:
             raise ValueError(f"Unsupported export format: {self._export_format}")
 
 
-def extract_export_svc_data(export_svc_data: dict) -> tuple[str, UUID, str, str, str, str | None, dict | None]:
+def extract_export_svc_data(export_svc_data: dict) -> tuple[str, UUID, str, UUID, str, str | None, dict | None]:
     """Extract the export-service request fields and the inventory view filters.
 
     The ``filters`` field carries the inventory-specific export options: either a
@@ -663,7 +705,7 @@ def create_export(
 
 
 def _build_export_request_url(
-    export_service_endpoint: str, exportUUID: UUID, applicationName: str, resourceUUID: str, request_type: str
+    export_service_endpoint: str, exportUUID: UUID, applicationName: str, resourceUUID: UUID, request_type: str
 ) -> str:
     return f"{export_service_endpoint}/internal/export/v1/{exportUUID}/{applicationName}/{resourceUUID}/{request_type}"
 
