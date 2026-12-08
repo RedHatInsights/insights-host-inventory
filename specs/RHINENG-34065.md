@@ -23,7 +23,11 @@ In `api/group.py`, the `patch_group_by_id` function calls `patch_rbac_workspace`
   - `patch_rbac_workspace` (guarded by `original_name`, kept before `patch_group`)
   - `patch_group`
 
-- `tests/api/groups/test_groups_update.py` (modify): Add a new test (with `enable_kessel` fixture) that creates a group with a name, then attempts to PATCH it with both a new name and an invalid host ID. Assert that the response is 400 and that `patch_rbac_workspace` was never called, confirming that the RBAC workspace is not renamed when the host validation fails. Model the test after `test_patch_group_RBAC_post_kessel_migration`, using `mocker.patch("api.group.patch_rbac_workspace")` and asserting its call count is 0.
+- `tests/api/groups/test_groups_update.py` (modify): Add a new parametrized test (with `enable_kessel` fixture) that creates a group with a name, then attempts to PATCH it with both a new name and an invalid host ID. Parametrize the test with two cases:
+  1. A malformed (non-UUID) host ID — this already fails schema validation (`InputGroupSchema` uses `verify_uuid_format`) and returns 400 before reaching the RBAC call, but it's included for completeness.
+  2. A well-formed UUID that does not exist in the database — this is the critical regression case, since it passes schema validation and would only be caught by `validate_add_host_list_to_group` (or inside `patch_group`), which is the scenario the fix addresses.
+
+  For both cases, assert that the response is 400 and that `patch_rbac_workspace` was never called, confirming that the RBAC workspace is not renamed when host validation fails. Model the test after `test_patch_group_RBAC_post_kessel_migration`, using `mocker.patch("api.group.patch_rbac_workspace")` and asserting its call count is 0.
 
 ## Constraints
 - The `patch_rbac_workspace` call must remain *before* `patch_group` to avoid database-commit-then-RBAC-failure divergence (where the DB has the new name but RBAC still has the old one).
