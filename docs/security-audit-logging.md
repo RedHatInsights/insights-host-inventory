@@ -6,6 +6,38 @@ for success and `WARNING` for failure.
 Custom `INVENTORY_LOGGING_CONFIG_FILE` configurations must retain the audit logger,
 handler and formatter.
 
+## Authentication and authorization
+
+The HTTP boundary emits one record with `outcome="failure"` for each 401, 403
+or permission denial concealed as a 404. When the target is known, denials use
+its domain `resource_type` and the denied IDs as `resource_id` when available.
+A host facts denial rejects the whole batch and records the requested host IDs.
+Multiple IDs are separated by commas. Other 401 and 403 events use
+`resource_type="http_request"` and the request path as `resource_id`.
+Query strings, raw headers, and request bodies are excluded.
+
+| Response | Action | Reason |
+|---|---|---|
+| 401 | `AUTHENTICATE` | `missing_credentials` or `invalid_credentials` |
+| 403 or concealed 404 | Attempted HTTP method | `permission_denied` |
+
+401 records leave actor and tenant unknown; 403 records use an already validated
+identity when available. Accepted alternative authentication schemes produce no
+failure event. HTTP request/trace context is retained through final response handling.
+
+The authorization check marks concealed 404s for auditing. Audit errors produce
+a static diagnostic when logging is available. HTTP responses and Kafka
+rejections retain their original outcomes.
+
+Bulk-tag credential parsing, ingress identity/owner checks and export security
+checks emit explicit events where they bypass the HTTP boundary. Export schema
+credential failures are logged only for a validated HBI target, using a validated
+export UUID for correlation when available.
+Export diagnostics use static messages with the export ID or status when available.
+Export consumer error spans record the error status without exception details.
+Owner-mismatch records use the `ingress-consumer` system actor for identity-free
+RHSM messages. The host identifier is null when the host is unresolved.
+
 ## Event fields
 
 | Field | Meaning |

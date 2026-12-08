@@ -300,7 +300,7 @@ def test_export_handle_message_preserves_span_and_log_identity(
     error_records = [
         record
         for record in caplog.records
-        if record.getMessage() == "You don't have the permission to access the requested resource."
+        if record.getMessage() == f"Export {expected_request_id} failed with status 403"
     ]
     assert error_records
     assert error_records[0].request_id == expected_request_id

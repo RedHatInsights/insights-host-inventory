@@ -19,6 +19,9 @@ from api.views_validation import is_tag_column_key
 from api.views_validation import validate_view_configuration
 from app import IDENTITY_HEADER
 from app import REQUEST_ID_HEADER
+from app.audit import capture_audit_context
+from app.audit import guard_audit_logging
+from app.audit import log_audit_event
 from app.auth.identity import Identity
 from app.auth.identity import from_auth_header
 from app.auth.rbac import KesselResourceTypes
@@ -431,7 +434,7 @@ def _get_export_service_access_token(inventory_config: Config) -> str:
         token_response = oauth_client.get_token()
         return token_response.access_token
     except Exception:
-        logger.exception("Failed to get export-service access token")
+        logger.error("Failed to get export-service access token")
         raise
 
 
@@ -511,7 +514,32 @@ def create_export(
     # Kafka path has no Flask before_request; this is the same ID we send as x-rh-insights-request-id.
     threadctx.request_id = str(exportUUID)
 
-    identity = from_auth_header(identityHeader)
+    try:
+        identity = from_auth_header(identityHeader)
+    except Exception:
+        # SEC-MON-REQ-1 EOI-7: message processing has no HTTP rejection boundary.
+        with guard_audit_logging():
+            log_audit_event(
+                action="AUTHENTICATE",
+                resource_type="export",
+                resource_id=exportUUID,
+                outcome="failure",
+                context=capture_audit_context(request_id=str(exportUUID)),
+                reason="invalid_credentials",
+            )
+        raise
+
+    def _audit_permission_denial() -> None:
+        # SEC-MON-REQ-1 EOI-8: record an asynchronous export denial.
+        with guard_audit_logging():
+            log_audit_event(
+                action="EXPORT",
+                resource_type="export",
+                resource_id=exportUUID,
+                outcome="failure",
+                context=capture_audit_context(identity, request_id=str(exportUUID)),
+                reason="permission_denied",
+            )
 
     metrics.create_export_count.inc()
     logger.info("Creating export for HBI")
@@ -528,7 +556,7 @@ def create_export(
             identityHeader, exportUUID, inventory_config, exportFormat
         )
     except Exception:
-        logger.exception("Failed to build export-service request headers for export %s", exportUUID)
+        logger.error("Failed to build export-service request headers for export %s", exportUUID)
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
@@ -552,6 +580,7 @@ def create_export(
     )
 
     if not allowed:
+        _audit_permission_denial()
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
@@ -575,6 +604,8 @@ def create_export(
     allowed_apps: set[str] | None = None
 
     def _fail(message: str, status_code: int) -> None:
+        if status_code == HTTPStatus.FORBIDDEN:
+            _audit_permission_denial()
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
@@ -629,19 +660,7 @@ def create_export(
 
         denied_app = _check_dedicated_host_filter_permissions(allowed_apps, host_filter)
         if denied_app:
-            request_url = _build_export_request_url(
-                export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
-            )
-            _handle_export_error(
-                f"Insufficient permissions to filter by {denied_app}",
-                403,
-                request_url,
-                session,
-                request_headers,
-                exportUUID,
-                exportFormat,
-            )
-            session.close()
+            _fail(f"Insufficient permissions to filter by {denied_app}", 403)
             return export_created
 
     export_fields, app_data_fields = resolve_export_columns(view_columns, allowed_apps=allowed_apps)
@@ -668,7 +687,7 @@ def create_export(
         logger.info(f"Trying to get data for org_id: {identity.org_id}")
 
         if hosts_iter is not None:
-            logger.debug(f"Trying to upload data using URL:{request_url}")
+            logger.debug("Trying to upload data for export %s", exportUUID)
             export_body = _StreamingExportBody(hosts_iter, exportFormat, export_fields=export_fields)
             response = session.post(
                 url=request_url,
@@ -719,7 +738,7 @@ def _handle_export_error(
     exportUUID: UUID,
     exportFormat: str,
 ):
-    logger.error(error_message)
+    logger.error("Export %s failed with status %s", exportUUID, status_code)
     try:
         response = session.post(
             url=request_url,
@@ -728,13 +747,13 @@ def _handle_export_error(
         )
         _handle_export_response(response, exportUUID, exportFormat)
     except Exception:
-        logger.exception(f"Failed to report export error to export-service for export {exportUUID}")
+        logger.error("Failed to report export error to export-service for export %s", exportUUID)
 
 
 def _handle_export_response(response: Response, exportUUID: UUID, exportFormat: str):
     if response.status_code == HTTPStatus.ACCEPTED:
         if response.text != "":
-            logger.info(f"{response.text} for export ID {str(exportUUID)} in {exportFormat.upper()} format")
+            logger.info("Export %s accepted (%s)", exportUUID, exportFormat.upper())
     elif "already been processed" in (response.text or "").lower():
         logger.warning(f"Export {exportUUID} was already processed (duplicate delivery); treating as success")
     else:
