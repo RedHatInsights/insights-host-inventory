@@ -8,9 +8,24 @@ In `api/group.py`, the `patch_group_by_id` function calls `patch_rbac_workspace`
 
 ## Plan
 
-- `api/group.py` (modify): In `patch_group_by_id`, swap the order of `patch_group` and `patch_rbac_workspace` calls so that the database update and host validation (via `patch_group`) happens before the external RBAC workspace rename (via `patch_rbac_workspace`). The `patch_rbac_workspace` call (currently around line 422) should be moved to after the `patch_group` call (currently around line 425).
+- `api/group.py` (modify): In `patch_group_by_id`, make three changes:
+
+  1. **Save the original name before any modifications.** Before the `try` block, capture `original_name = group_to_update.name`. This is needed because `patch_group` calls `group.patch(patch_data)`, which mutates `group_to_update.name` in place. Without saving the original, the rename guard `new_name != group_to_update.name` would evaluate to `False` after `patch_group` runs, causing `patch_rbac_workspace` to be skipped entirely.
+
+  2. **Validate host IDs before calling `patch_rbac_workspace`.** If `host_ids` are provided in the validated patch data, call `validate_add_host_list_to_group(host_ids, group_id, identity.org_id)` (imported from `lib.group_repository`) before the `patch_rbac_workspace` call. This ensures that invalid host IDs cause an `InventoryException` before the external RBAC rename happens. (`validate_add_host_list_to_group` will also be called again inside `patch_group` → `_add_hosts_to_group`, but the check is idempotent — it only queries the database — so the duplication is safe.)
+
+  3. **Update the rename guard to use `original_name`.** Change the condition from `new_name and new_name != group_to_update.name and not inventory_config().bypass_kessel` to `new_name and new_name != original_name and not inventory_config().bypass_kessel`. This ensures the guard evaluates correctly regardless of when `patch_group` is called.
+
+  The resulting order inside the `try` block should be:
+  - Ungrouped check
+  - Kessel access checks
+  - Early host ID validation (new)
+  - `patch_rbac_workspace` (guarded by `original_name`, kept before `patch_group`)
+  - `patch_group`
 
 - `tests/api/groups/test_groups_update.py` (modify): Add a new test (with `enable_kessel` fixture) that creates a group with a name, then attempts to PATCH it with both a new name and an invalid host ID. Assert that the response is 400 and that `patch_rbac_workspace` was never called, confirming that the RBAC workspace is not renamed when the host validation fails. Model the test after `test_patch_group_RBAC_post_kessel_migration`, using `mocker.patch("api.group.patch_rbac_workspace")` and asserting its call count is 0.
 
 ## Constraints
-- The reordering must preserve the existing condition guard on patch_rbac_workspace (new_name and new_name != group_to_update.name and not bypass_kessel) — only the position relative to patch_group changes.
+- The `patch_rbac_workspace` call must remain *before* `patch_group` to avoid database-commit-then-RBAC-failure divergence (where the DB has the new name but RBAC still has the old one).
+- The rename guard must compare against the saved `original_name`, not `group_to_update.name`, because `group.patch()` mutates the ORM object's `name` attribute in place.
+- The early host-ID validation call is idempotent and safe to duplicate; it only queries the database without side effects.
