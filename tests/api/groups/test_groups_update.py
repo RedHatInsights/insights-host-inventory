@@ -198,7 +198,7 @@ def test_patch_groups_RBAC_allowed_specific_groups(mocker, db_create_group_with_
 
 
 @pytest.mark.usefixtures("enable_rbac")
-def test_patch_groups_RBAC_denied_specific_groups(mocker, db_create_group_with_hosts, api_patch_group):
+def test_patch_groups_RBAC_denied_specific_groups(mocker, db_create_group_with_hosts, api_patch_group, audit_output):
     get_rbac_permissions_mock = mocker.patch("lib.middleware.get_rbac_permissions")
     group_id = str(db_create_group_with_hosts("new_group", 3).id)
 
@@ -214,6 +214,8 @@ def test_patch_groups_RBAC_denied_specific_groups(mocker, db_create_group_with_h
 
     # Access was not granted
     assert_response_status(response_status, 403)
+    (event,) = map(json.loads, audit_output.getvalue().splitlines())
+    assert (event["resource_type"], event["resource_id"]) == ("workspace", group_id)
 
 
 def test_patch_group_no_name(db_create_group_with_hosts, api_patch_group, db_get_group_by_id, event_producer, mocker):
@@ -653,13 +655,14 @@ def _deny_permission(denied_permission):
     return _side_effect
 
 
-@pytest.mark.usefixtures("enable_kessel")
+@pytest.mark.usefixtures("mock_rbac_v2_middleware")
 def test_patch_group_rename_forbidden_without_workspace_edit(
     mocker,
     api_patch_group,
     db_create_group,
     db_get_group_by_id,
     event_producer,
+    audit_output,
 ):
     """Renaming a group should return 403 when the user lacks workspace edit permission."""
     mocker.patch.object(event_producer, "write_event")
@@ -669,14 +672,18 @@ def test_patch_group_rename_forbidden_without_workspace_edit(
     group = db_create_group("old_name")
     group_id = str(group.id)
 
-    mocker.patch("api.group.is_rbac_v2_enabled", return_value=True)
-    mocker.patch("api.group.check_access", side_effect=_deny_permission(KesselResourceTypes.WORKSPACE.edit))
+    check_permission = mocker.patch(
+        "lib.middleware.get_kessel_filter", return_value=(False, {"unauthorized_ids": [group_id]})
+    )
 
     response_status, _ = api_patch_group(group_id, {"name": "new_name"})
 
     assert_response_status(response_status, 403)
+    assert check_permission.call_args.args[1:] == (KesselResourceTypes.WORKSPACE.edit, [group_id])
     assert db_get_group_by_id(group_id).name == "old_name"
     assert event_producer.write_event.call_count == 0
+    (event,) = map(json.loads, audit_output.getvalue().splitlines())
+    assert (event["resource_type"], event["resource_id"]) == ("workspace", group_id)
 
 
 @pytest.mark.usefixtures("enable_kessel")

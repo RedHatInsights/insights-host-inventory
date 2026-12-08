@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextlib import suppress
 from dataclasses import asdict
 from dataclasses import dataclass
 from datetime import UTC
@@ -21,6 +24,7 @@ from app.auth.identity import IdentityType
 from app.logging import get_logger
 
 logger = get_logger("audit")
+diagnostic_logger = get_logger(__name__)
 
 _SAFE_AUDIT_REASONS = frozenset(
     {
@@ -53,6 +57,16 @@ _SAFE_AUDIT_REASONS = frozenset(
         "workspace_request_failed",
     }
 )
+
+
+@contextmanager
+def guard_audit_logging() -> Iterator[None]:
+    """Keep audit-only failures isolated from the operation being recorded."""
+    try:
+        yield
+    except Exception:
+        with suppress(Exception):
+            diagnostic_logger.warning("Unable to record security audit event")
 
 
 @dataclass(frozen=True, slots=True)
