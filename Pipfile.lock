@@ -911,8 +911,7 @@
         "pyjwt": {
             "hashes": [
                 "sha256:77283c83fb56ecf566a886c757a714bc83668e38156de2cce8263302f42e0b86",
-                "sha256:9c97672cb32ce0dfea44b740cb7b4f97038463b9cf7c0ead1aacf595572851d6",
-                "sha256:afc38a3b59c25070cc61dc517fbdfa5dc0904670c96f605cc69759dc09166b99"
+                "sha256:ad0cef71c756a56e74863c2919cf0985f72decbcfcb550ee2f422e7c62b5eedc"
             ],
             "index": "pypi",
             "markers": "python_version >= '3.9'",
