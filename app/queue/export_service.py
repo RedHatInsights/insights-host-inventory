@@ -401,7 +401,7 @@ class _StreamingExportBody:
             raise ValueError(f"Unsupported export format: {self._export_format}")
 
 
-def extract_export_svc_data(export_svc_data: dict) -> tuple[str, UUID, str, str, str, str | None, dict | None]:
+def extract_export_svc_data(export_svc_data: dict) -> tuple[str, UUID, str, UUID, str, str | None, dict | None]:
     """Extract the export-service request fields and the inventory view filters.
 
     The ``filters`` field carries the inventory-specific export options: either a
@@ -705,7 +705,7 @@ def create_export(
 
 
 def _build_export_request_url(
-    export_service_endpoint: str, exportUUID: UUID, applicationName: str, resourceUUID: str, request_type: str
+    export_service_endpoint: str, exportUUID: UUID, applicationName: str, resourceUUID: UUID, request_type: str
 ) -> str:
     return f"{export_service_endpoint}/internal/export/v1/{exportUUID}/{applicationName}/{resourceUUID}/{request_type}"
 
