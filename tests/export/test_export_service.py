@@ -103,6 +103,25 @@ def test_handle_create_export_wrong_application(flask_app, export_service_consum
         assert resp is None
 
 
+@pytest.mark.parametrize(
+    "resource_uuid",
+    ["not-a-uuid", "../../other/path", "2844f3a1-e047-45b1-b0ce-fb9812ad6a6f/../../x", ""],
+)
+def test_handle_create_export_invalid_resource_uuid(resource_uuid, flask_app, export_service_consumer_mock):
+    with flask_app.app.app_context():
+        export_message = json.loads(es_utils.create_export_message_mock())
+        export_message["data"]["resource_request"]["uuid"] = resource_uuid
+        export_message = json.dumps(export_message)
+
+        with (
+            mock.patch("app.queue.export_service_mq.create_export") as mock_create_export,
+            pytest.raises(ValidationError),
+        ):
+            export_service_consumer_mock.handle_message(export_message)
+
+        mock_create_export.assert_not_called()
+
+
 def test_handle_create_export_empty_message(flask_app, export_service_consumer_mock):
     with flask_app.app.app_context():
         with pytest.raises(ValidationError):

@@ -51,7 +51,7 @@ class ExportResourceRequest(Schema):
     filters = fields.Nested(ExportFilters)
     format = fields.Str(required=True)
     resource = fields.Str(required=True)
-    uuid = fields.Str(required=True)
+    uuid = fields.UUID(required=True)
     x_rh_identity = fields.Str(required=True, data_key="x-rh-identity")
 
 
