@@ -45,6 +45,9 @@ from api.cache import get_system_cache_generations
 from api.cache import set_cached_system
 from api.cache_key import make_system_cache_key
 from api.staleness_query import get_staleness_obj
+from app.audit import capture_audit_context
+from app.audit import guard_audit_logging
+from app.audit import log_audit_event
 from app.auth.identity import Identity
 from app.auth.identity import IdentityType
 from app.auth.identity import create_mock_identity_with_org_id
@@ -262,6 +265,7 @@ class OperationResult:
 
 class HBIMessageConsumerBase:
     _has_upstream_trace: ClassVar[bool] = False
+    _include_message_error_details: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -347,8 +351,11 @@ class HBIMessageConsumerBase:
     def _mark_span_error(self, span, exc: Exception) -> None:
         """Record an error on a span if it's recording."""
         if span and span.is_recording():
-            span.set_status(StatusCode.ERROR, str(exc))
-            span.record_exception(exc)
+            if self._include_message_error_details:
+                span.set_status(StatusCode.ERROR, str(exc))
+                span.record_exception(exc)
+            else:
+                span.set_status(StatusCode.ERROR)
 
     def _extract_producer_context(self, msg: Message) -> OtelContext | None:
         """Extract W3C trace context from Kafka message headers.
@@ -507,7 +514,10 @@ class HBIMessageConsumerBase:
             if token:
                 otel_context_api.detach(token)
             self.failure_metric.inc()
-            logger.exception("Unable to process message", extra={"incoming_message": msg.value()})
+            if self._include_message_error_details:
+                logger.exception("Unable to process message", extra={"incoming_message": msg.value()})
+            else:
+                logger.error("Unable to process message", extra={"topic": msg.topic()})
         else:
             if span is None and OTEL_MQ_SLOW_MESSAGE_MS > 0:
                 self._emit_slow_message_span(msg, start_ns or 0, time.time_ns())
@@ -589,7 +599,11 @@ class HBIMessageConsumerBase:
                 "messaging.batch.message_count": len(valid_messages),
             }
             with tracer.start_as_current_span(
-                f"{topic} process", kind=SpanKind.CONSUMER, attributes=span_attrs
+                f"{topic} process",
+                kind=SpanKind.CONSUMER,
+                attributes=span_attrs,
+                record_exception=self._include_message_error_details,
+                set_status_on_exception=self._include_message_error_details,
             ) as batch_span:
                 try:
                     self._run_batch(valid_messages)
@@ -897,7 +911,19 @@ class IngressMessageConsumer(HostMessageConsumer):
 
         sp_fields_to_log = extract_host_dict_sp_to_log(host_data)
         try:
-            identity = _get_identity(host_data, platform_metadata)
+            try:
+                identity = _get_identity(host_data, platform_metadata)
+            except ValidationException, ValueError, KeyError, TypeError, AttributeError:
+                # SEC-MON-REQ-1 EOI-7: rejected message identity is not a verified actor.
+                with guard_audit_logging():
+                    log_audit_event(
+                        action="AUTHENTICATE",
+                        resource_type="host_ingestion",
+                        outcome="failure",
+                        context=capture_audit_context(request_id=getattr(threadctx, "request_id", None)),
+                        reason="invalid_credentials",
+                    )
+                raise
             input_host = deserialize_host(host_data)
 
             # New hosts don't have an id, so create one
@@ -905,7 +931,26 @@ class IngressMessageConsumer(HostMessageConsumer):
 
             # Validate payload's owner_id against identity CN
             if identity.identity_type == IdentityType.SYSTEM:
-                _validate_payload_owner_id(input_host, identity)
+                try:
+                    _validate_payload_owner_id(input_host, identity)
+                except ValidationException:
+                    # SEC-MON-REQ-1 EOI-8: only an originating identity identifies the caller.
+                    with guard_audit_logging():
+                        request_id = getattr(threadctx, "request_id", None)
+                        if platform_metadata and "b64_identity" in platform_metadata:
+                            audit_context = capture_audit_context(identity, request_id=request_id)
+                        else:
+                            audit_context = capture_audit_context(
+                                system_actor="ingress-consumer", org_id=identity.org_id, request_id=request_id
+                            )
+                        log_audit_event(
+                            action="INGEST",
+                            resource_type="host",
+                            outcome="failure",
+                            context=audit_context,
+                            reason="owner_mismatch",
+                        )
+                    raise
 
             log_add_host_attempt(logger, input_host, sp_fields_to_log, identity)
             processed_hosts = [result.row for result in self.processed_rows if result is not None]

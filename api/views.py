@@ -16,7 +16,9 @@ from app.exceptions import ValidationException
 from app.models.schemas.views import DefaultViewSchema
 from app.models.schemas.views import InputViewSchema
 from app.models.schemas.views import PatchViewSchema
+from app.security_logging import set_denied_audit_resource
 from app.serialization import serialize_view
+from lib.views_repository import ViewPermissionError
 from lib.views_repository import clone_view as repo_clone_view
 from lib.views_repository import create_view as repo_create_view
 from lib.views_repository import delete_default_view as repo_delete_default_view
@@ -103,7 +105,11 @@ def patch_view(view_id, body, **kwargs):  # noqa: ARG001
         except ValidationException as e:
             return json_error_response("Validation Error", str(e.detail), HTTPStatus.BAD_REQUEST)
 
-    view = repo_update_view(view_id, validated_data, org_id, user_id)
+    try:
+        view = repo_update_view(view_id, validated_data, org_id, user_id)
+    except ViewPermissionError:
+        set_denied_audit_resource("view", [view_id])
+        raise
     return flask_json_response(serialize_view(view, user_id))
 
 
@@ -112,7 +118,11 @@ def patch_view(view_id, body, **kwargs):  # noqa: ARG001
 def delete_view(view_id, **kwargs):  # noqa: ARG001
     org_id, user_id = _get_view_identity()
 
-    repo_delete_view(view_id, org_id, user_id)
+    try:
+        repo_delete_view(view_id, org_id, user_id)
+    except ViewPermissionError:
+        set_denied_audit_resource("view", [view_id])
+        raise
     return Response(None, HTTPStatus.NO_CONTENT)
 
 

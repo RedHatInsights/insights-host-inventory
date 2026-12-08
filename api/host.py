@@ -55,6 +55,7 @@ from app.payload_tracker import PayloadTrackerProcessingContext
 from app.payload_tracker import get_payload_tracker
 from app.queue.events import EventType
 from app.queue.events import build_event_and_headers
+from app.security_logging import set_denied_audit_resource
 from app.serialization import deserialize_canonical_facts
 from app.serialization import serialize_host
 from app.serialization import serialize_host_with_params
@@ -556,6 +557,7 @@ def update_facts_by_namespace(operation, host_id_list, namespace, fact_dict, rba
                 update_query_for_owner_id(current_identity, query), current_identity.org_id
             ).count()
         ):
+            set_denied_audit_resource(KesselResourceTypes.HOST.name, host_id_list)
             flask.abort(HTTPStatus.FORBIDDEN, "You do not have access to all of the requested hosts.")
 
     hosts_to_update = find_non_culled_hosts(
