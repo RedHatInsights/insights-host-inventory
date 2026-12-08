@@ -9,7 +9,7 @@ logger = get_logger(__name__)
 
 
 @metrics.common_message_parsing_time.time()
-def common_message_parser(message: str | bytes):
+def common_message_parser(message: str | bytes, *, log_message_details: bool = True):
     try:
         # Due to RHCLOUD-3610 we're receiving messages with invalid unicode code points (invalid surrogate pairs)
         # Python pretty much ignores that but it is not possible to store such strings in the database (db INSERTS
@@ -17,9 +17,10 @@ def common_message_parser(message: str | bytes):
         parsed_message = json.loads(message)
         return parsed_message
     except json.decoder.JSONDecodeError:
-        # The "extra" dict cannot have a key named "msg" or "message"
-        # otherwise an exception in thrown in the logging code
-        logger.exception("Unable to parse json message from message queue", extra={"incoming_message": message})
+        if log_message_details:
+            logger.exception("Unable to parse json message from message queue", extra={"incoming_message": message})
+        else:
+            logger.error("Unable to parse json message from message queue")
         metrics.common_message_parsing_failure.labels("invalid").inc()
         raise
 
