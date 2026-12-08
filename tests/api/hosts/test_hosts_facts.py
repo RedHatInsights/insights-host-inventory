@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from app.models import db
@@ -211,25 +213,31 @@ def test_put_facts_with_RBAC_denied_specific_groups(
     db_get_host,
     db_create_group,
     db_create_host_group_assoc,
+    audit_output,
 ):
     get_rbac_permissions_mock = mocker.patch("lib.middleware.get_rbac_permissions")
 
-    # Create group 1, but add host to group 2
     group_1_id = str(db_create_group("testGroup_facts_1").id)
     group_2_id = str(db_create_group("testGroup_facts_2").id)
-    host = db_create_host(extra_data={"facts": DB_FACTS})
-    db_create_host_group_assoc(host.id, group_2_id)
+    allowed_host = db_create_host(extra_data={"facts": DB_FACTS})
+    denied_host = db_create_host(extra_data={"facts": DB_FACTS})
+    db_create_host_group_assoc(allowed_host.id, group_1_id)
+    db_create_host_group_assoc(denied_host.id, group_2_id)
 
     updated_facts = {"updatedfact1": "updatedvalue1", "updatedfact2": "updatedvalue2"}
 
-    url = build_facts_url(host_list_or_id=host.id, namespace=DB_FACTS_NAMESPACE)
+    url = build_facts_url(host_list_or_id=[allowed_host, denied_host], namespace=DB_FACTS_NAMESPACE)
 
     get_rbac_permissions_mock.return_value = create_custom_rbac_response([group_1_id], RBACFilterOperation.IN, "write")
 
     response_status, _ = api_put(url, updated_facts)
 
     assert_response_status(response_status, 403)
-    assert db_get_host(host.id).facts[DB_FACTS_NAMESPACE] != updated_facts
+    assert db_get_host(allowed_host.id).facts[DB_FACTS_NAMESPACE] != updated_facts
+    assert db_get_host(denied_host.id).facts[DB_FACTS_NAMESPACE] != updated_facts
+    (event,) = map(json.loads, audit_output.getvalue().splitlines())
+    assert event["resource_type"] == "host"
+    assert set(event["resource_id"].split(", ")) == {str(allowed_host.id), str(denied_host.id)}
 
 
 @pytest.mark.usefixtures("enable_rbac", "event_producer_mock")
