@@ -934,19 +934,21 @@ class IngressMessageConsumer(HostMessageConsumer):
 
     @override
     def _process_single_message_in_batch(self, msg: Message) -> None:
-        pending = self._pending_creates
-        if pending is not None and pending.count:
-            self._decoded_message = self._decode_message(msg)
-            keys = self._message_lookup_keys(self._decoded_message)
-            if keys is None or keys & pending.keys:
-                # Dedup could match a pending create. Insert the pending creates now,
-                # between messages, so the database lookup sees them even when the
-                # in-memory match misses, and so a failed INSERT fails the batch
-                # rather than this message.
-                self._flush_deferred_writes()
         try:
+            pending = self._pending_creates
+            if pending is not None and pending.count:
+                self._decoded_message = self._decode_message(msg)
+                keys = self._message_lookup_keys(self._decoded_message)
+                if keys is None or keys & pending.keys:
+                    # Dedup could match a pending create. Insert the pending creates now,
+                    # between messages, so the database lookup sees them even when the
+                    # in-memory match misses, and so a failed INSERT fails the batch
+                    # rather than this message.
+                    self._flush_deferred_writes()
             super()._process_single_message_in_batch(msg)
         finally:
+            # Clear it even when the flush fails. Otherwise the retried batch would
+            # handle its first message with this message's payload.
             self._decoded_message = None
 
     @override

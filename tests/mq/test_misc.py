@@ -89,17 +89,25 @@ def _make_batch_consumer(
 
 @contextmanager
 def _capture_host_inserts(
-    flask_app: FlaskApp, *, fail: bool = False, only_org: str | None = None
+    flask_app: FlaskApp, *, fail: bool = False, only_org: str | None = None, max_failures: int | None = None
 ) -> Generator[list[str]]:
     """Record every INSERT into hbi.hosts, optionally making it fail.
-    With only_org, only INSERTs that write a row for that org fail.
+    With only_org, only INSERTs that write a row for that org fail. With max_failures,
+    INSERTs succeed again after that many failures.
     """
     inserts: list[str] = []
+    failures = 0
 
     def capture(_conn, _cursor, statement, parameters, _context, _executemany):
+        nonlocal failures
         if statement.startswith("INSERT INTO hbi.hosts "):
             inserts.append(statement)
-            if fail and (only_org is None or only_org in repr(parameters)):
+            if (
+                fail
+                and (only_org is None or only_org in repr(parameters))
+                and (max_failures is None or failures < max_failures)
+            ):
+                failures += 1
                 raise IntegrityError(statement, None, RuntimeError("test insert failure"))
 
     with flask_app.app.app_context():
@@ -612,6 +620,37 @@ def test_batch_mq_failed_batched_insert_rolls_back(
         assert not db_get_hosts_by_subman_id(subman_id)
     producer.write_event.assert_not_called()
     consumer.consumer.commit.assert_not_called()
+
+
+def test_batch_mq_retry_after_failed_batched_insert_handles_each_message(
+    mocker: MockerFixture,
+    flask_app: FlaskApp,
+    db_get_hosts_by_subman_id: Callable[[str], list[Host]],
+):
+    """The third message matches a pending host, so the pending hosts are inserted before it is
+    handled. When that INSERT fails once, the retry must handle each message with its own
+    payload: both hosts are persisted and their events are published in message order.
+    """
+    host_a = minimal_host().data()
+    host_b = minimal_host().data()
+    update_b = minimal_host(
+        subscription_manager_id=host_b["subscription_manager_id"], satellite_id=generate_uuid()
+    ).data()
+    producer = mocker.Mock()
+    consumer = _make_batch_consumer(mocker, flask_app, [host_a, host_b, update_b], producer)
+
+    with _capture_host_inserts(flask_app, fail=True, max_failures=1):
+        consumer.event_loop(mocker.Mock(side_effect=(False, True)))
+
+    for host in (host_a, host_b):
+        assert len(db_get_hosts_by_subman_id(host["subscription_manager_id"])) == 1
+    events = [json.loads(call.args[0]) for call in producer.write_event.call_args_list]
+    assert [(event["type"], event["host"]["subscription_manager_id"]) for event in events] == [
+        ("created", host_a["subscription_manager_id"]),
+        ("created", host_b["subscription_manager_id"]),
+        ("updated", host_b["subscription_manager_id"]),
+    ]
+    consumer.consumer.commit.assert_called_once()
 
 
 def _assert_failed_insert_only_fails_batch(
