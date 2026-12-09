@@ -17,7 +17,8 @@ dumb-init==1.2.5.post1
 pdm-backend==2.4.3
 coherent-licensed==0.3.0
 hatch-fancy-pypi-readme>=23.2.0
-poetry-core==2.1.3
+python-sbom[hatch]==0.5.0
+poetry-core==2.5.0
 mypy==1.17.0
 mypy-extensions==1.1.0
 types-psutil==7.0.0.20250601
