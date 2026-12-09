@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 from contextlib import contextmanager
 from datetime import UTC
@@ -21,9 +23,11 @@ from app.queue.export_service import ALWAYS_APPENDED_EXPORT_FIELDS
 from app.queue.export_service import COMPOSITE_VIEW_FIELDS_TO_EXPORT_FIELDS
 from app.queue.export_service import _build_export_request_url
 from app.queue.export_service import _format_compliance_policies
+from app.queue.export_service import _format_export_data
 from app.queue.export_service import _handle_export_error
 from app.queue.export_service import _load_view_config
 from app.queue.export_service import create_export
+from app.queue.export_service import export_column_headers
 from app.queue.export_service import resolve_export_columns
 from app.queue.export_service_mq import parse_export_service_message
 from app.serialization import _EXPORT_SERVICE_FIELDS
@@ -33,6 +37,7 @@ from tests.helpers import export_service_utils as es_utils
 from tests.helpers.db_utils import db_host
 from tests.helpers.export_service_utils import make_response
 from tests.helpers.test_utils import USER_IDENTITY
+from utils.json_to_csv import neutralize_formula
 
 _LEGACY_STATIC_PROFILE = {
     "os_release": "Red Hat Enterprise Linux 9.1",
@@ -1175,24 +1180,27 @@ class TestResolveExportColumns:
                 *ALWAYS_APPENDED_EXPORT_FIELDS,
             ]
 
-    def test_tag_columns_are_omitted(self, flask_app):
+    def test_tag_columns_follow_view_column_order(self, flask_app):
         with flask_app.app.app_context():
             fields, app_data = resolve_export_columns(
                 [
+                    {"key": "tag:owner"},
                     {"key": "display_name"},
                     {"key": "tag:insights-client/env"},
-                    {"key": "tag:owner", "shown": False},
+                    {"key": "tag:hidden", "shown": False},
+                    {"key": "tag:owner"},
                     {"key": "operating_system", "shown": False},
                 ]
             )
 
             assert fields == [
                 "host_id",
+                "tag:owner",
                 "display_name",
+                "tag:insights-client/env",
                 *ALWAYS_APPENDED_EXPORT_FIELDS,
             ]
             assert app_data == {}
-            assert not any(field.startswith("tag:") for field in fields)
 
     def test_updated_view_column_not_duplicated_by_append(self, flask_app):
         """ "updated" is both a view field and an always-appended export field — it must
@@ -1250,6 +1258,147 @@ class TestSerializeHostRowForExport:
         )
 
         assert result["data_collector"] == expected
+
+
+class TestTagColumnExport:
+    _TAGS = {
+        "insights-client": {"env": ["prod"]},
+        "null": {"owner": ["alice", "bob", "alice"], "flag": [], "owner/team": ["core"]},
+        "ns1": {"owner": ["carol"]},
+    }
+
+    @pytest.mark.parametrize(
+        "column_key, expected",
+        [
+            ("tag:insights-client/env", "prod"),
+            ("tag:owner", "alice, bob"),
+            ("tag:ns1/owner", "carol"),
+            ("tag:flag", None),
+            ("tag:insights-client/missing", None),
+            ("tag:other-ns/env", None),
+            # Un-namespaced key containing "/": matched by whole identity, like the frontend.
+            ("tag:owner/team", "core"),
+        ],
+    )
+    def test_tag_column_values(self, column_key, expected):
+        result = serialize_host_row_for_export(
+            _export_row(tags=self._TAGS), staleness={}, fields=["host_id", column_key]
+        )
+
+        assert result[column_key] == expected
+
+    def test_identity_shared_by_namespaced_and_slash_key_tags_is_merged(self):
+        """The frontend groups by the identity string, so both tags land in one column."""
+        tags = {"owner": {"team": ["a"]}, "null": {"owner/team": ["b", "a"]}}
+
+        result = serialize_host_row_for_export(
+            _export_row(tags=tags), staleness={}, fields=["host_id", "tag:owner/team"]
+        )
+
+        assert result["tag:owner/team"] == "a, b"
+
+    def test_host_without_tags(self):
+        result = serialize_host_row_for_export(_export_row(tags=None), staleness={}, fields=["host_id", "tag:owner"])
+
+        assert result["tag:owner"] is None
+
+    def test_headers_use_bare_tag_key(self):
+        fields = ["host_id", "tag:insights-client/env", "tag:owner", "display_name"]
+
+        assert export_column_headers(fields) == ["host_id", "env", "owner", "display_name"]
+
+    def test_same_key_in_different_namespaces_keeps_namespace(self):
+        fields = ["tag:insights-client/env", "tag:satellite/env", "tag:owner", "tag:ns1/owner", "tag:region"]
+
+        assert export_column_headers(fields) == [
+            "insights-client/env",
+            "satellite/env",
+            "owner",
+            "ns1/owner",
+            "region",
+        ]
+
+    def test_header_collision_with_other_field_falls_back(self):
+        fields = ["host_id", "display_name", "tag:display_name", "tag:ns1/display_name", "tag:owner"]
+
+        assert export_column_headers(fields) == [
+            "host_id",
+            "display_name",
+            "tag:display_name",
+            "ns1/display_name",
+            "owner",
+        ]
+
+    def test_json_and_csv_output(self):
+        fields = ["host_id", "tag:ns1/env", "display_name", "tag:owner"]
+        hosts = [
+            {"host_id": "h1", "tag:ns1/env": "prod", "display_name": "a", "tag:owner": "alice, bob"},
+            {"host_id": "h2", "tag:ns1/env": None, "display_name": "b", "tag:owner": None},
+        ]
+
+        json_rows = json.loads(_format_export_data(hosts, "json", export_fields=fields))
+        assert json_rows[0] == {"host_id": "h1", "env": "prod", "display_name": "a", "owner": "alice, bob"}
+        assert list(json_rows[0]) == ["host_id", "env", "display_name", "owner"]
+        assert json_rows[1]["env"] is None
+
+        csv_rows = list(csv.reader(io.StringIO(_format_export_data(hosts, "csv", export_fields=fields))))
+        assert csv_rows[0] == ["host_id", "env", "display_name", "owner"]
+        assert csv_rows[1] == ["h1", "prod", "a", "alice, bob"]
+        assert csv_rows[2] == ["h2", "", "b", ""]
+
+    @pytest.mark.parametrize("marker", ["=", "+", "-", "@", "\t", "\r"])
+    def test_neutralize_formula_prefixes_markers(self, marker):
+        assert neutralize_formula(f"{marker}SUM(A1)") == f"'{marker}SUM(A1)"
+
+    @pytest.mark.parametrize("value", ["prod", "a=b", "", None, 5])
+    def test_neutralize_formula_leaves_other_values(self, value):
+        assert neutralize_formula(value) == value
+
+    def test_csv_neutralizes_tag_values_and_headers_only(self):
+        fields = ["host_id", "tag:=cmd", "display_name", "tag:owner"]
+        hosts = [{"host_id": "h1", "tag:=cmd": "x", "display_name": "=keep", "tag:owner": "@evil, -bob"}]
+
+        csv_rows = list(csv.reader(io.StringIO(_format_export_data(hosts, "csv", export_fields=fields))))
+
+        assert csv_rows[0] == ["host_id", "'=cmd", "display_name", "owner"]
+        assert csv_rows[1] == ["h1", "x", "=keep", "'@evil, -bob"]
+
+    def test_json_does_not_neutralize_tags(self):
+        fields = ["host_id", "tag:=cmd"]
+        hosts = [{"host_id": "h1", "tag:=cmd": "=SUM(A1)"}]
+
+        json_rows = json.loads(_format_export_data(hosts, "json", export_fields=fields))
+
+        assert json_rows == [{"host_id": "h1", "=cmd": "=SUM(A1)"}]
+
+    def test_same_key_tags_are_not_overwritten_in_json(self):
+        fields = ["host_id", "tag:insights-client/env", "tag:satellite/env"]
+        hosts = [{"host_id": "h1", "tag:insights-client/env": "prod", "tag:satellite/env": "dev"}]
+
+        json_rows = json.loads(_format_export_data(hosts, "json", export_fields=fields))
+
+        assert json_rows == [{"host_id": "h1", "insights-client/env": "prod", "satellite/env": "dev"}]
+
+    def test_get_hosts_to_export_includes_tag_columns(self, flask_app, db_create_host):
+        with flask_app.app.app_context():
+            db_create_host(
+                host=db_host(
+                    display_name="tagged",
+                    tags={"insights-client": {"env": ["prod"]}, "null": {"owner": ["alice", "bob"]}},
+                )
+            )
+            fields, app_data = resolve_export_columns(
+                [{"key": "tag:owner"}, {"key": "display_name"}, {"key": "tag:insights-client/env"}]
+            )
+
+            results = list(
+                get_hosts_to_export(Identity(USER_IDENTITY), export_fields=fields, app_data_fields=app_data)
+            )
+
+            assert len(results) == 1
+            assert results[0]["tag:owner"] == "alice, bob"
+            assert results[0]["tag:insights-client/env"] == "prod"
+            assert list(results[0])[:4] == ["host_id", "tag:owner", "display_name", "tag:insights-client/env"]
 
 
 class TestGetHostsToExportWithColumns:
@@ -1476,7 +1625,9 @@ class TestGetHostsToExportWithColumns:
         with flask_app.app.app_context():
             scanned = db_create_host(host=db_host(display_name="matches"))
             db_create_host(host=db_host(display_name="not-scanned"))
-            db_create_host_app_data(str(scanned.id), "test", "malware", last_matches=2)
+            db_create_host_app_data(
+                str(scanned.id), "test", "malware", last_status="Matched", last_matches=2, last_scan=datetime.now(UTC)
+            )
             identity = Identity(USER_IDENTITY)
 
             cases = [

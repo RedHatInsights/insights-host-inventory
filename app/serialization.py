@@ -77,6 +77,10 @@ CORE_VIEW_FIELDS_TO_EXPORT_FIELDS: dict[str, list[str]] = {
 
 ALWAYS_INCLUDED_EXPORT_FIELDS = ["host_id"]
 
+TAG_COLUMN_PREFIX = "tag:"
+# Multi-value tags are shown as a single comma-separated cell, in CSV and JSON alike.
+TAG_VALUE_SEPARATOR = ", "
+
 DEFAULT_FIELDS = (
     "id",
     "account",
@@ -338,6 +342,50 @@ def _format_data_collectors(value: Any) -> str | None:
     return ", ".join(labels) if labels else None
 
 
+def parse_tag_column_key(column_key: str) -> tuple[str | None, str]:
+    """Split ``tag:<namespace>/<key>`` (or ``tag:<key>``) at the first slash into (namespace, key).
+
+    Mirrors the frontend's ``parseTagColumnKey``. Only used to label a column: the
+    split is ambiguous for an un-namespaced key containing ``/``, so never use it
+    to look up values (see ``_group_tag_values_by_identity``).
+    """
+    namespace: str | None
+    namespace, separator, key = column_key.removeprefix(TAG_COLUMN_PREFIX).partition("/")
+    if not separator:
+        return None, namespace or ""
+    return namespace, key
+
+
+def _group_tag_values_by_identity(nested_tags) -> dict[str, list[str]]:
+    """Group a host's tag values by tag identity: ``<namespace>/<key>``, or the bare key without a namespace.
+
+    This is the frontend's ``groupTagsByIdentity`` rule, which is what a saved
+    ``tag:<identity>`` column refers to. Identities are matched as whole strings,
+    so an un-namespaced key containing ``/`` is found under the same identity the
+    table uses. Values are de-duplicated and None values are skipped.
+    """
+    grouped: dict[str, list[str]] = {}
+    for stored_namespace, keys in (nested_tags or {}).items():
+        namespace = Tag.serialize_namespace(stored_namespace)
+        for key, tag_values in (keys or {}).items():
+            if isinstance(tag_values, str):
+                tag_values = [tag_values]
+            values = grouped.setdefault(f"{namespace}/{key}" if namespace else key, [])
+            for value in tag_values or []:
+                if value is not None and value not in values:
+                    values.append(value)
+    return grouped
+
+
+def _serialize_tag_column(tag_values_by_identity: dict[str, list[str]], column_key: str) -> str | None:
+    """Value(s) of the tag a ``tag:<identity>`` column refers to, joined into one cell.
+
+    None when the host lacks the tag or the tag has no value.
+    """
+    values = tag_values_by_identity.get(column_key.removeprefix(TAG_COLUMN_PREFIX))
+    return TAG_VALUE_SEPARATOR.join(values) if values else None
+
+
 def serialize_host_row_for_export(row, *, staleness, fields: list[str] | None = None):
     """Serialize a flat query row (no ORM relationship access) for the export service."""
     groups = getattr(row, "groups", None)
@@ -386,6 +434,12 @@ def serialize_host_row_for_export(row, *, staleness, fields: list[str] | None = 
         "infrastructure_vendor": getattr(row, "infrastructure_vendor", None),
         "workloads": _extract_root_keys(getattr(row, "workloads", None)),
     }
+
+    tag_fields = [field for field in export_fields if field.startswith(TAG_COLUMN_PREFIX)]
+    if tag_fields:
+        tag_values_by_identity = _group_tag_values_by_identity(getattr(row, "tags", None))
+        for field in tag_fields:
+            field_values[field] = _serialize_tag_column(tag_values_by_identity, field)
 
     return {field: field_values.get(field) for field in export_fields if field in field_values}
 

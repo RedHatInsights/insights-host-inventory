@@ -421,3 +421,70 @@ class TestCheckBulkResourcesEdgeCases:
         assert mock_check_single.call_count == 1
         assert result is True
         assert unauthorized_ids == []
+
+
+class TestUnresolvableIdentity:
+    """An identity without a resolvable user ID is denied with a warning, not an error or exception."""
+
+    @pytest.fixture
+    def identity_without_user_id(self) -> Identity:
+        identity_data = {**USER_IDENTITY, "user": {k: v for k, v in USER_IDENTITY["user"].items() if k != "user_id"}}
+        return Identity(identity_data)
+
+    def test_list_allowed_workspaces_returns_empty(
+        self, kessel_client: Kessel, identity_without_user_id: Identity, mocker
+    ) -> None:
+        mock_logger = mocker.patch("lib.kessel.logger")
+        mock_list_workspaces = mocker.patch("lib.kessel.list_workspaces")
+
+        assert kessel_client.ListAllowedWorkspaces(identity_without_user_id, "inventory_host_view") == []
+
+        mock_list_workspaces.assert_not_called()
+        mock_logger.warning.assert_called_once()
+        mock_logger.error.assert_not_called()
+
+    def test_check_denies_all_ids(
+        self, kessel_client: Kessel, identity_without_user_id: Identity, test_permission: KesselPermission, mocker
+    ) -> None:
+        mock_logger = mocker.patch("lib.kessel.logger")
+
+        result, unauthorized_ids = kessel_client.check(identity_without_user_id, test_permission, ["host-1", "host-2"])
+
+        assert result is False
+        assert unauthorized_ids == ["host-1", "host-2"]
+        mock_logger.warning.assert_called_once()
+        mock_logger.error.assert_not_called()
+
+    def test_check_for_update_denies_all_ids(
+        self, kessel_client: Kessel, identity_without_user_id: Identity, test_permission: KesselPermission, mocker
+    ) -> None:
+        mock_logger = mocker.patch("lib.kessel.logger")
+
+        result, unauthorized_ids = kessel_client.check_for_update(
+            identity_without_user_id, test_permission, ["host-1"]
+        )
+
+        assert result is False
+        assert unauthorized_ids == ["host-1"]
+        mock_logger.warning.assert_called_once()
+        mock_logger.error.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda client, identity, _permission: client.ListAllowedWorkspaces(identity, "inventory_host_view"),
+            lambda client, identity, permission: client.check(identity, permission, ["host-1"]),
+            lambda client, identity, permission: client.check_for_update(identity, permission, ["host-1"]),
+        ],
+        ids=["ListAllowedWorkspaces", "check", "check_for_update"],
+    )
+    def test_unexpected_subject_error_fails_closed(
+        self, kessel_client: Kessel, test_identity: Identity, test_permission: KesselPermission, mocker, call
+    ) -> None:
+        mock_logger = mocker.patch("lib.kessel.logger")
+        mocker.patch("lib.kessel.principal_from_rh_identity", side_effect=RuntimeError("boom"))
+
+        result = call(kessel_client, test_identity, test_permission)
+
+        assert result in ([], (False, ["host-1"]))
+        mock_logger.error.assert_called_once()

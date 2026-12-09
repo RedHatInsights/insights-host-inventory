@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections import Counter
 from collections.abc import Iterator
 from http import HTTPStatus
 from typing import Any
@@ -18,6 +19,9 @@ from api.views_validation import is_tag_column_key
 from api.views_validation import validate_view_configuration
 from app import IDENTITY_HEADER
 from app import REQUEST_ID_HEADER
+from app.audit import capture_audit_context
+from app.audit import guard_audit_logging
+from app.audit import log_audit_event
 from app.auth.identity import Identity
 from app.auth.identity import from_auth_header
 from app.auth.rbac import KesselResourceTypes
@@ -30,6 +34,8 @@ from app.models.host_app_data import get_app_data_models
 from app.serialization import _EXPORT_SERVICE_FIELDS
 from app.serialization import ALWAYS_INCLUDED_EXPORT_FIELDS
 from app.serialization import CORE_VIEW_FIELDS_TO_EXPORT_FIELDS
+from app.serialization import TAG_COLUMN_PREFIX
+from app.serialization import parse_tag_column_key
 from lib import metrics
 from lib.kessel import get_kessel_oauth2_credentials
 from lib.middleware import get_allowed_app_services
@@ -39,6 +45,7 @@ from lib.views_repository import ViewPermissionError
 from lib.views_repository import get_view_by_id
 from utils.json_to_csv import export_csv_header
 from utils.json_to_csv import export_host_to_csv_row
+from utils.json_to_csv import neutralize_formula
 
 logger = get_logger(__name__)
 
@@ -230,12 +237,12 @@ def resolve_export_columns(
     app_data_fields: dict[str, list[str]] = {}
 
     for col in _expand_view_columns(view_columns):
-        # Tag values are a later export.
-        if is_tag_column_key(col.get("key") or ""):
-            continue
         key = col.get("key") or ""
 
-        if key in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS:
+        if is_tag_column_key(key):
+            if key not in export_fields:
+                export_fields.append(key)
+        elif key in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS:
             for field in CORE_VIEW_FIELDS_TO_EXPORT_FIELDS[key]:
                 if field not in export_fields:
                     export_fields.append(field)
@@ -259,6 +266,31 @@ def resolve_export_columns(
             export_fields.append(field)
 
     return export_fields, app_data_fields
+
+
+def export_column_headers(export_fields: list[str]) -> list[str]:
+    """Header (CSV) / property name (JSON) for each export field.
+
+    A tag column is headed by its bare tag key, like the table. Unlike the table
+    (which shows the namespace in a tooltip), an export can't tell same-key tags
+    apart, so a header that would collide with another column's falls back to
+    ``<namespace>/<key>``, then to the full ``tag:`` column key. Either way no
+    column is silently overwritten.
+    """
+    candidates = [
+        [parse_tag_column_key(field)[1], field.removeprefix(TAG_COLUMN_PREFIX), field]
+        if is_tag_column_key(field)
+        else [field]
+        for field in export_fields
+    ]
+    headers = [options[0] for options in candidates]
+    for level in (1, 2):
+        counts = Counter(headers)
+        headers = [
+            options[min(level, len(options) - 1)] if counts[header] > 1 else header
+            for options, header in zip(candidates, headers, strict=True)
+        ]
+    return headers
 
 
 def _format_compliance_policies(policies: Any) -> str | None:
@@ -334,6 +366,8 @@ class _StreamingExportBody:
         self._export_format = export_format.lower()
         self._export_fields = export_fields or _EXPORT_SERVICE_FIELDS
         self._custom_fields = export_fields is not None
+        self._headers = export_column_headers(self._export_fields)
+        self._tag_fields = {field for field in self._export_fields if is_tag_column_key(field)}
         self.host_count = 0
 
     def __iter__(self):
@@ -346,20 +380,31 @@ class _StreamingExportBody:
                     yield b","
                 first = False
                 if self._custom_fields:
-                    yield json.dumps({field: host.get(field) for field in self._export_fields}).encode("utf-8")
+                    row = {
+                        header: host.get(field)
+                        for header, field in zip(self._headers, self._export_fields, strict=True)
+                    }
+                    yield json.dumps(row).encode("utf-8")
                 else:
                     yield json.dumps(host).encode("utf-8")
             yield b"]"
         elif self._export_format == "csv":
-            yield export_csv_header(self._export_fields).encode("utf-8")
+            # Tag keys and values are reporter-supplied, so keep spreadsheets from evaluating them.
+            csv_headers = [
+                neutralize_formula(header) if field in self._tag_fields else header
+                for header, field in zip(self._headers, self._export_fields, strict=True)
+            ]
+            yield export_csv_header(csv_headers).encode("utf-8")
             for host in self._host_iter:
                 self.host_count += 1
+                if self._tag_fields:
+                    host = {**host, **{field: neutralize_formula(host.get(field)) for field in self._tag_fields}}
                 yield export_host_to_csv_row(host, self._export_fields).encode("utf-8")
         else:
             raise ValueError(f"Unsupported export format: {self._export_format}")
 
 
-def extract_export_svc_data(export_svc_data: dict) -> tuple[str, UUID, str, str, str, str | None, dict | None]:
+def extract_export_svc_data(export_svc_data: dict) -> tuple[str, UUID, str, UUID, str, str | None, dict | None]:
     """Extract the export-service request fields and the inventory view filters.
 
     The ``filters`` field carries the inventory-specific export options: either a
@@ -389,7 +434,7 @@ def _get_export_service_access_token(inventory_config: Config) -> str:
         token_response = oauth_client.get_token()
         return token_response.access_token
     except Exception:
-        logger.exception("Failed to get export-service access token")
+        logger.error("Failed to get export-service access token")
         raise
 
 
@@ -469,7 +514,32 @@ def create_export(
     # Kafka path has no Flask before_request; this is the same ID we send as x-rh-insights-request-id.
     threadctx.request_id = str(exportUUID)
 
-    identity = from_auth_header(identityHeader)
+    try:
+        identity = from_auth_header(identityHeader)
+    except Exception:
+        # SEC-MON-REQ-1 EOI-7: message processing has no HTTP rejection boundary.
+        with guard_audit_logging():
+            log_audit_event(
+                action="AUTHENTICATE",
+                resource_type="export",
+                resource_id=exportUUID,
+                outcome="failure",
+                context=capture_audit_context(request_id=str(exportUUID)),
+                reason="invalid_credentials",
+            )
+        raise
+
+    def _audit_permission_denial() -> None:
+        # SEC-MON-REQ-1 EOI-8: record an asynchronous export denial.
+        with guard_audit_logging():
+            log_audit_event(
+                action="EXPORT",
+                resource_type="export",
+                resource_id=exportUUID,
+                outcome="failure",
+                context=capture_audit_context(identity, request_id=str(exportUUID)),
+                reason="permission_denied",
+            )
 
     metrics.create_export_count.inc()
     logger.info("Creating export for HBI")
@@ -486,7 +556,7 @@ def create_export(
             identityHeader, exportUUID, inventory_config, exportFormat
         )
     except Exception:
-        logger.exception("Failed to build export-service request headers for export %s", exportUUID)
+        logger.error("Failed to build export-service request headers for export %s", exportUUID)
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
@@ -510,6 +580,7 @@ def create_export(
     )
 
     if not allowed:
+        _audit_permission_denial()
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
@@ -533,6 +604,8 @@ def create_export(
     allowed_apps: set[str] | None = None
 
     def _fail(message: str, status_code: int) -> None:
+        if status_code == HTTPStatus.FORBIDDEN:
+            _audit_permission_denial()
         request_url = _build_export_request_url(
             export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
         )
@@ -587,19 +660,7 @@ def create_export(
 
         denied_app = _check_dedicated_host_filter_permissions(allowed_apps, host_filter)
         if denied_app:
-            request_url = _build_export_request_url(
-                export_service_endpoint, exportUUID, applicationName, resourceUUID, "error"
-            )
-            _handle_export_error(
-                f"Insufficient permissions to filter by {denied_app}",
-                403,
-                request_url,
-                session,
-                request_headers,
-                exportUUID,
-                exportFormat,
-            )
-            session.close()
+            _fail(f"Insufficient permissions to filter by {denied_app}", 403)
             return export_created
 
     export_fields, app_data_fields = resolve_export_columns(view_columns, allowed_apps=allowed_apps)
@@ -626,7 +687,7 @@ def create_export(
         logger.info(f"Trying to get data for org_id: {identity.org_id}")
 
         if hosts_iter is not None:
-            logger.debug(f"Trying to upload data using URL:{request_url}")
+            logger.debug("Trying to upload data for export %s", exportUUID)
             export_body = _StreamingExportBody(hosts_iter, exportFormat, export_fields=export_fields)
             response = session.post(
                 url=request_url,
@@ -663,7 +724,7 @@ def create_export(
 
 
 def _build_export_request_url(
-    export_service_endpoint: str, exportUUID: UUID, applicationName: str, resourceUUID: str, request_type: str
+    export_service_endpoint: str, exportUUID: UUID, applicationName: str, resourceUUID: UUID, request_type: str
 ) -> str:
     return f"{export_service_endpoint}/internal/export/v1/{exportUUID}/{applicationName}/{resourceUUID}/{request_type}"
 
@@ -677,7 +738,7 @@ def _handle_export_error(
     exportUUID: UUID,
     exportFormat: str,
 ):
-    logger.error(error_message)
+    logger.error("Export %s failed with status %s", exportUUID, status_code)
     try:
         response = session.post(
             url=request_url,
@@ -686,13 +747,13 @@ def _handle_export_error(
         )
         _handle_export_response(response, exportUUID, exportFormat)
     except Exception:
-        logger.exception(f"Failed to report export error to export-service for export {exportUUID}")
+        logger.error("Failed to report export error to export-service for export %s", exportUUID)
 
 
 def _handle_export_response(response: Response, exportUUID: UUID, exportFormat: str):
     if response.status_code == HTTPStatus.ACCEPTED:
         if response.text != "":
-            logger.info(f"{response.text} for export ID {str(exportUUID)} in {exportFormat.upper()} format")
+            logger.info("Export %s accepted (%s)", exportUUID, exportFormat.upper())
     elif "already been processed" in (response.text or "").lower():
         logger.warning(f"Export {exportUUID} was already processed (duplicate delivery); treating as success")
     else:
