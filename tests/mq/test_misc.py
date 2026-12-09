@@ -25,6 +25,7 @@ from app.exceptions import ValidationException
 from app.logging import threadctx
 from app.models import Host
 from app.models import db
+from app.queue import host_mq
 from app.queue import metrics
 from app.queue.event_producer import EventProducer
 from app.queue.events import EventType
@@ -53,11 +54,26 @@ from tests.helpers.test_utils import minimal_host
 from tests.helpers.test_utils import valid_system_profile
 
 
+def _system_identity(org_id: str) -> dict[str, Any]:
+    identity = deepcopy(SYSTEM_IDENTITY)
+    identity["org_id"] = identity["internal"]["org_id"] = org_id
+    return identity
+
+
 def _make_batch_consumer(
-    mocker: MockerFixture, flask_app: FlaskApp, hosts: list[dict], event_producer: Any
+    mocker: MockerFixture, flask_app: FlaskApp, messages: list[dict | str], event_producer: Any
 ) -> IngressMessageConsumer:
-    """Build a consumer whose first poll returns one batch with an add_host message per host."""
-    msgs = [json.dumps(wrap_message(host, "add_host", get_platform_metadata())) for host in hosts]
+    """Build a consumer whose first poll returns one batch. Host dicts become add_host messages from
+    a system identity in the host's org; strings are sent as they are.
+    """
+    msgs = [
+        message
+        if isinstance(message, str)
+        else json.dumps(
+            wrap_message(message, "add_host", get_platform_metadata(identity=_system_identity(message["org_id"])))
+        )
+        for message in messages
+    ]
     mocker.patch(
         "app.queue.host_mq.inventory_config",
         return_value=SimpleNamespace(
@@ -72,14 +88,18 @@ def _make_batch_consumer(
 
 
 @contextmanager
-def _capture_host_inserts(flask_app: FlaskApp, *, fail: bool = False) -> Generator[list[str]]:
-    """Record every INSERT into hbi.hosts, optionally making it fail."""
+def _capture_host_inserts(
+    flask_app: FlaskApp, *, fail: bool = False, only_org: str | None = None
+) -> Generator[list[str]]:
+    """Record every INSERT into hbi.hosts, optionally making it fail.
+    With only_org, only INSERTs that write a row for that org fail.
+    """
     inserts: list[str] = []
 
-    def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+    def capture(_conn, _cursor, statement, parameters, _context, _executemany):
         if statement.startswith("INSERT INTO hbi.hosts "):
             inserts.append(statement)
-            if fail:
+            if fail and (only_org is None or only_org in repr(parameters)):
                 raise IntegrityError(statement, None, RuntimeError("test insert failure"))
 
     with flask_app.app.app_context():
@@ -573,8 +593,8 @@ def test_batch_mq_failed_batched_insert_rolls_back(
     same_host: bool,
 ):
     """A failed batched INSERT rolls back the batch without publishing events or committing
-    offsets. For "same-host", the second message triggers the INSERT while it is being handled;
-    the batch must still fail with the database error, not with a PendingRollbackError.
+    offsets. For "same-host", the second message matches the pending host, so the INSERT runs
+    before that message is handled. Either way the batch fails with the database error.
     """
     subman_ids = [generate_uuid()] * 2 if same_host else [generate_uuid(), generate_uuid()]
     hosts = [minimal_host(subscription_manager_id=subman_id).data() for subman_id in subman_ids]
@@ -594,32 +614,136 @@ def test_batch_mq_failed_batched_insert_rolls_back(
     consumer.consumer.commit.assert_not_called()
 
 
-def test_batch_mq_failed_batched_insert_not_reported_on_unrelated_message(
-    mocker: MockerFixture,
-    flask_app: FlaskApp,
-    mq_create_or_update_host: Callable[..., Any],
-):
-    """When a batched INSERT fails, an update to an unrelated host in the same batch must not be
-    reported as failed in the payload tracker or in the add_host failure metric.
+def _assert_failed_insert_only_fails_batch(
+    mocker: MockerFixture, flask_app: FlaskApp, messages: list[dict | str], failing_org: str | None = None
+) -> None:
+    """Run a batch whose batched host INSERT fails. The batch must fail with the database error,
+    and no message may report it in the payload tracker or the per-message failure metrics.
     """
-    existing_subman_id = generate_uuid()
-    mq_create_or_update_host(minimal_host(subscription_manager_id=existing_subman_id))
-    hosts = [
-        minimal_host(subscription_manager_id=generate_uuid()).data(),
-        minimal_host(subscription_manager_id=existing_subman_id).data(),
-    ]
-    consumer = _make_batch_consumer(mocker, flask_app, hosts, mocker.Mock())
+    consumer = _make_batch_consumer(mocker, flask_app, messages, mocker.Mock())
     payload_tracker = mocker.patch("app.queue.host_mq.get_payload_tracker").return_value
     add_host_failure = mocker.patch("app.queue.host_mq.metrics.add_host_failure")
+    handler_failure = mocker.patch("app.queue.host_mq.metrics.ingress_message_handler_failure")
 
     with (
-        _capture_host_inserts(flask_app, fail=True),
+        _capture_host_inserts(flask_app, fail=True, only_org=failing_org),
         pytest.raises(IntegrityError, match="test insert failure"),
     ):
         consumer._process_batch()
 
     payload_tracker.payload_error.assert_not_called()
     add_host_failure.labels.assert_not_called()
+    handler_failure.inc.assert_not_called()
+
+
+def test_batch_mq_failed_batched_insert_not_reported_on_unrelated_update(
+    mocker: MockerFixture,
+    flask_app: FlaskApp,
+    mq_create_or_update_host: Callable[..., Any],
+):
+    """A failed batched INSERT is not reported against a later update to another host."""
+    existing_subman_id = generate_uuid()
+    mq_create_or_update_host(minimal_host(subscription_manager_id=existing_subman_id))
+    messages = [minimal_host().data(), minimal_host(subscription_manager_id=existing_subman_id).data()]
+
+    _assert_failed_insert_only_fails_batch(mocker, flask_app, messages)
+
+
+def test_batch_mq_failed_batched_insert_not_reported_on_other_org_lookup(
+    mocker: MockerFixture,
+    flask_app: FlaskApp,
+    mq_create_or_update_host: Callable[..., Any],
+):
+    """The last message matches a pending host in its own org, so all pending hosts are inserted
+    before it is handled. When another org's row makes that INSERT fail, the failure must not be
+    reported against the message, or expose the other org's data in its payload tracker status.
+    """
+    for org_id in ("org-x", "org-y"):
+        mq_create_or_update_host(minimal_host(org_id=org_id), identity=_system_identity(org_id))
+    shared_subman_id = generate_uuid()
+    messages = [
+        minimal_host(org_id="org-y").data(),
+        minimal_host(org_id="org-x", subscription_manager_id=shared_subman_id).data(),
+        minimal_host(org_id="org-x", subscription_manager_id=shared_subman_id).data(),
+    ]
+
+    _assert_failed_insert_only_fails_batch(mocker, flask_app, messages, failing_org="org-y")
+
+
+def test_batch_mq_failed_batched_insert_not_reported_on_new_ungrouped_workspace(
+    mocker: MockerFixture,
+    flask_app: FlaskApp,
+    mq_create_or_update_host: Callable[..., Any],
+):
+    """Creating the second org's ungrouped workspace flushes the session inside its handler. That
+    flush must not write the first org's pending host, so its INSERT failure stays at batch level.
+    """
+    mq_create_or_update_host(minimal_host(org_id="org-x"), identity=_system_identity("org-x"))
+    messages = [minimal_host(org_id="org-x").data(), minimal_host(org_id="org-new").data()]
+
+    _assert_failed_insert_only_fails_batch(mocker, flask_app, messages, failing_org="org-x")
+
+
+def test_batch_mq_new_hosts_wait_across_updates(
+    mocker: MockerFixture,
+    flask_app: FlaskApp,
+    mq_create_or_update_host: Callable[..., Any],
+):
+    """New hosts separated by an update to another host are still inserted together, and each
+    message is decoded once. Kafka events keep message order. Outbox rows for different hosts are
+    independent, so only their contents are checked.
+    """
+    existing_subman_id = generate_uuid()
+    existing_host = mq_create_or_update_host(minimal_host(subscription_manager_id=existing_subman_id))
+    messages = [
+        minimal_host().data(),
+        minimal_host(subscription_manager_id=existing_subman_id, satellite_id=generate_uuid()).data(),
+        minimal_host().data(),
+    ]
+    producer = mocker.Mock()
+    consumer = _make_batch_consumer(mocker, flask_app, messages, producer)
+    decode = mocker.spy(host_mq, "common_message_parser")
+    insert_size = mocker.spy(metrics.ingress_batched_host_insert_size, "observe")
+
+    with (
+        _capture_host_inserts(flask_app) as inserts,
+        capture_outbox_calls("lib.outbox_repository.write_event_to_outbox", passthrough=True) as outbox,
+    ):
+        consumer._process_batch()
+
+    assert len(inserts) == 1
+    insert_size.assert_called_once_with(2)
+    # Later messages reuse the JSON decoded to compare them with the pending host
+    assert decode.call_count == 1
+
+    events = [json.loads(call.args[0]) for call in producer.write_event.call_args_list]
+    assert [event["type"] for event in events] == ["created", "updated", "created"]
+    created_ids = {event["host"]["id"] for event in events if event["type"] == "created"}
+    assert {(entry["event_type"], entry["host_id"]) for entry in outbox} == {
+        *((EventType.created, host_id) for host_id in created_ids),
+        (EventType.updated, existing_host.id),
+    }
+
+
+def test_batch_mq_undecodable_message_inserts_pending_hosts_first(
+    mocker: MockerFixture,
+    flask_app: FlaskApp,
+    db_get_hosts_by_subman_id: Callable[[str], list[Host]],
+):
+    """A message that can't be decoded can't be compared with pending hosts, so they are inserted
+    before it is handled. It then fails on its own, and the rest of the batch is committed.
+    """
+    hosts = [minimal_host().data(), minimal_host().data()]
+    consumer = _make_batch_consumer(mocker, flask_app, [hosts[0], "not json", hosts[1]], mocker.Mock())
+    handler_failure = mocker.patch("app.queue.host_mq.metrics.ingress_message_handler_failure")
+
+    with _capture_host_inserts(flask_app) as inserts:
+        consumer._process_batch()
+
+    assert len(inserts) == 2
+    handler_failure.inc.assert_called_once()
+    for host in hosts:
+        assert len(db_get_hosts_by_subman_id(host["subscription_manager_id"])) == 1
 
 
 @pytest.mark.parametrize("insights_id_format", ["moved-dashes", "braces"])

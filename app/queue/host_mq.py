@@ -833,7 +833,9 @@ class HostMessageConsumer(HBIMessageConsumerBase):
 
     @metrics.ingress_message_handler_time.time()
     @override
-    def handle_message(self, message: str | bytes, headers: list[tuple[str, bytes]] | None = None) -> OperationResult:
+    def handle_message(
+        self, message: str | bytes | dict[str, Any], headers: list[tuple[str, bytes]] | None = None
+    ) -> OperationResult:
         validated_operation_msg = parse_operation_message(message, HostOperationSchema)
         platform_metadata = validated_operation_msg.get("platform_metadata", {})
 
@@ -903,76 +905,136 @@ class HostMessageConsumer(HBIMessageConsumerBase):
             write_message_batch(self.event_producer, self.notification_event_producer, self.processed_rows)
 
 
+class _PendingHostCreates:
+    """New hosts held outside the session until they are inserted together."""
+
+    def __init__(self) -> None:
+        self.rows: list[Any] = []
+        self.keys: set[tuple[str, str, str]] = set()
+        self.count = 0
+
+
 class IngressMessageConsumer(HostMessageConsumer):
-    # Dedup facts of new hosts whose INSERTs wait for one shared flush.
+    _LOOKUP_FACTS = ("provider_id", "subscription_manager_id", "insights_id")
+
     # None when batching is off (single-message batches and retries).
-    _pending_create_keys: set[tuple[str, str, str]] | None = None
-    _pending_create_count = 0
-    _deferred_flush_error: Exception | None = None
+    _pending_creates: _PendingHostCreates | None = None
+    # The current message, decoded early to compare it with pending creates.
+    # handle_message() reuses it so the message isn't decoded twice.
+    _decoded_message: dict[str, Any] | None = None
 
     @override
     def _run_batch(self, valid_messages: list) -> None:
         if len(valid_messages) > 1 and not self._is_retry:
-            self._pending_create_keys = set()
+            self._pending_creates = _PendingHostCreates()
         try:
             super()._run_batch(valid_messages)
         finally:
-            self._pending_create_keys = None
-            self._pending_create_count = 0
-            self._deferred_flush_error = None
+            self._pending_creates = None
+
+    @override
+    def _process_single_message_in_batch(self, msg: Message) -> None:
+        pending = self._pending_creates
+        if pending is not None and pending.count:
+            self._decoded_message = self._decode_message(msg)
+            keys = self._message_lookup_keys(self._decoded_message)
+            if keys is None or keys & pending.keys:
+                # Dedup could match a pending create. Insert the pending creates now,
+                # between messages, so the database lookup sees them even when the
+                # in-memory match misses, and so a failed INSERT fails the batch
+                # rather than this message.
+                self._flush_deferred_writes()
+        try:
+            super()._process_single_message_in_batch(msg)
+        finally:
+            self._decoded_message = None
+
+    @override
+    def handle_message(
+        self, message: str | bytes | dict[str, Any], headers: list[tuple[str, bytes]] | None = None
+    ) -> OperationResult:
+        decoded, self._decoded_message = self._decoded_message, None
+        return super().handle_message(decoded if decoded is not None else message, headers=headers)
 
     @staticmethod
-    def _host_lookup_keys(host: Host, *, pending: bool = False) -> set[tuple[str, str, str]]:
-        """Return the facts dedup can match on, normalized the way PostgreSQL compares them."""
-        keys = {
-            (host.org_id, field, str(value))
-            for field in ("provider_id", "subscription_manager_id")
-            if (value := getattr(host, field)) is not None
-        }
+    def _decode_message(msg: Message) -> dict[str, Any] | None:
+        try:
+            decoded = json.loads(msg.value())
+        except ValueError, TypeError, RecursionError:
+            return None
+        return decoded if isinstance(decoded, dict) else None
+
+    @classmethod
+    def _message_lookup_keys(cls, decoded: dict[str, Any] | None) -> set[tuple[str, str, str]] | None:
+        """Return an incoming message's dedup keys, or None when they can't be read."""
+        host_data = decoded.get("data") if decoded else None
+        if not isinstance(host_data, dict):
+            return None
+        try:
+            # Normalize like deserialize_host(): sanitize, then case-fold canonical facts.
+            org_id, *facts = _sanitize_json_object_for_postgres(
+                [host_data.get(field) for field in ("org_id", *cls._LOOKUP_FACTS)]
+            )
+        except UnicodeEncodeError:
+            return None
+        if not isinstance(org_id, str) or any(value and not isinstance(value, str) for value in facts):
+            return None
+        provider_id, subscription_manager_id, insights_id = (value.casefold() if value else None for value in facts)
+        try:
+            return cls._lookup_keys(org_id, provider_id, subscription_manager_id, insights_id)
+        except ValueError:
+            return None
+
+    @classmethod
+    def _host_lookup_keys(cls, host: Host) -> set[tuple[str, str, str]]:
         # A pending host has no insights_id until its INSERT applies the default,
         # and dedup can match that stored default.
-        insights_id = host.insights_id or (DEFAULT_INSIGHTS_ID if pending else None)
-        if insights_id is not None:
-            keys.add((host.org_id, "insights_id", UUID(str(insights_id)).hex))
+        return cls._lookup_keys(
+            host.org_id, host.provider_id, host.subscription_manager_id, host.insights_id or DEFAULT_INSIGHTS_ID
+        )
+
+    @staticmethod
+    def _lookup_keys(
+        org_id: str, provider_id: str | None, subscription_manager_id: str | None, insights_id: Any
+    ) -> set[tuple[str, str, str]]:
+        """Return the facts dedup can match on, normalized the way PostgreSQL compares them."""
+        keys = set()
+        if provider_id:
+            keys.add((org_id, "provider_id", provider_id))
+        if subscription_manager_id:
+            keys.add((org_id, "subscription_manager_id", subscription_manager_id))
+        if insights_id:
+            keys.add((org_id, "insights_id", UUID(str(insights_id)).hex))
         return keys
 
     @override
     def _flush_deferred_writes(self) -> None:
-        if not self._pending_create_count:
+        pending = self._pending_creates
+        if pending is None or not pending.count:
             return
-        try:
-            # The INSERTs belong to several message traces. Keep the shared SQL
-            # out of the span for the message that prompted the flush.
-            with suppress_instrumentation(), metrics.ingress_batched_host_insert_time.time():
-                db.session.flush()
-        except Exception as exc:
-            # A flush triggered while handling a later message is reported as that
-            # message's failure. Keep the error so the batch fails with it instead
-            # of the PendingRollbackError that follows.
-            self._deferred_flush_error = exc
-            raise
-        metrics.ingress_batched_host_insert_size.observe(self._pending_create_count)
-        self._pending_create_count = 0
-        if self._pending_create_keys is not None:
-            self._pending_create_keys.clear()
+        db.session.add_all(pending.rows)
+        # These INSERTs belong to several messages and run between their spans,
+        # so keep them out of the traces, as the batch commit does.
+        with suppress_instrumentation(), metrics.ingress_batched_host_insert_time.time():
+            db.session.flush()
+        metrics.ingress_batched_host_insert_size.observe(pending.count)
+        pending.rows.clear()
+        pending.keys.clear()
+        pending.count = 0
 
     @override
     def _flush_message(self, result: OperationResult | None) -> None:
-        if self._deferred_flush_error is not None:
-            raise self._deferred_flush_error
-
-        if (
-            self._pending_create_keys is not None
-            and isinstance(result, OperationResult)
-            and result.event_type is EventType.created
-        ):
-            self._pending_create_keys.update(self._host_lookup_keys(result.row, pending=True))
-            self._pending_create_count += 1
-            return
-
-        # Any other result flushes the waiting creates first. That flush also
-        # carries this message's own writes, so they are not traced either.
-        self._flush_deferred_writes()
+        pending = self._pending_creates
+        if pending is not None and isinstance(result, OperationResult) and result.event_type is EventType.created:
+            # Hold the new rows outside the session, so a flush in a later message's
+            # handler (e.g. creating an ungrouped workspace) can't write them.
+            new_rows = list(db.session.new)
+            for row in new_rows:
+                if row in db.session:  # Expunging a host also expunges its system profiles
+                    db.session.expunge(row)
+            pending.rows.extend(new_rows)
+            pending.keys |= self._host_lookup_keys(result.row)
+            pending.count += 1
         super()._flush_message(result)
 
     @override
@@ -1037,11 +1099,6 @@ class IngressMessageConsumer(HostMessageConsumer):
 
             log_add_host_attempt(logger, input_host, sp_fields_to_log, identity)
             processed_hosts = [result.row for result in self.processed_rows if result is not None]
-            if self._pending_create_keys and self._pending_create_keys & self._host_lookup_keys(input_host):
-                # Dedup could match a waiting create on these facts. Flush it so the
-                # database lookup sees it when the in-memory match misses, e.g. when
-                # the same UUID is formatted differently.
-                self._flush_deferred_writes()
             host_row, add_result = host_repository.add_host(
                 input_host, identity, operation_args=operation_args, existing_hosts=processed_hosts
             )
@@ -1465,7 +1522,7 @@ def _inc_parsing_failure(parsing_failure_metric, reason, application=None):
 
 
 def parse_operation_message(
-    message: str | bytes,
+    message: str | bytes | dict[str, Any],
     schema: type[Schema],
     parsing_time_metric=metrics.ingress_message_parsing_time,
     parsing_failure_metric=metrics.ingress_message_parsing_failure,
@@ -1475,7 +1532,7 @@ def parse_operation_message(
     Parse and validate an operation message.
 
     Args:
-        message: The message to parse (JSON string or bytes)
+        message: The message to parse (JSON string or bytes, or JSON the caller already decoded)
         schema: The Marshmallow schema to validate against
         parsing_time_metric: Optional Summary metric for timing (default: ingress_message_parsing_time)
         parsing_failure_metric: Optional Counter metric for failures (default: ingress_message_parsing_failure)
@@ -1485,7 +1542,7 @@ def parse_operation_message(
         Parsed and validated operation dictionary
     """
     with parsing_time_metric.time():
-        parsed_message = common_message_parser(message)
+        parsed_message = message if isinstance(message, dict) else common_message_parser(message)
 
         try:
             parsed_message = _sanitize_json_object_for_postgres(parsed_message)
