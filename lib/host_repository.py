@@ -64,8 +64,6 @@ def add_host(
     update_system_profile: bool = True,
     operation_args: dict | None = None,
     existing_hosts: list[Host] | None = None,
-    *,
-    before_update: Callable[[], None] | None = None,
 ) -> tuple[Host, AddHostResult]:
     """
     Add or update a host
@@ -110,8 +108,6 @@ def add_host(
     ]
 
     if matched_host:
-        if before_update is not None:
-            before_update()
         defer_to_reporter = operation_args.get("defer_to_reporter")
         if defer_to_reporter is not None:
             logger.debug("host_repository.add_host: defer_to_reporter = %s", defer_to_reporter)

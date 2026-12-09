@@ -402,15 +402,13 @@ class HBIMessageConsumerBase:
 
         Extracts the producer's span context from message headers so that
         per-message spans are parented under the upstream trace (e.g. ingress).
-        Flushes per-message writes under that message's span, unless a subclass batches them.
+        Flushes the message's writes under its span, unless a subclass defers them.
         """
         if OTEL_MQ_ENABLED:
             self._producer_ctx = self._extract_producer_context(msg)
 
-        previous_results = len(self.processed_rows)
-        token = self._process_message_core(msg)
+        token, result = self._process_message_core(msg)
         try:
-            result = self.processed_rows[-1] if len(self.processed_rows) > previous_results else None
             self._flush_message(result)
         finally:
             if token:
@@ -418,15 +416,16 @@ class HBIMessageConsumerBase:
             self._producer_ctx = None
 
     def _flush_message(self, result: OperationResult | None) -> None:  # noqa: ARG002
+        """Flush one message's writes. Subclasses may defer some of them to _flush_deferred_writes()."""
         db.session.flush()
 
-    def _flush_pending_host_creates(self) -> None:
-        pass
+    def _flush_deferred_writes(self) -> None:
+        """Write anything a subclass deferred. Called before the batch commits."""
 
     def _process_single_message(self, msg: Message) -> None:
         """Process a single Kafka message, conditionally emitting a child span."""
         logger.debug("Message received")
-        token = self._process_message_core(msg)
+        token, _ = self._process_message_core(msg)
         if token:
             otel_context_api.detach(token)
 
@@ -468,14 +467,15 @@ class HBIMessageConsumerBase:
         token = otel_context_api.attach(ctx)
         return span, token
 
-    def _process_message_core(self, msg: Message) -> object | None:
+    def _process_message_core(self, msg: Message) -> tuple[object | None, OperationResult | None]:
         """Unified message processing with deferred span lifecycle.
 
         The span is started here but NOT ended — it stays open through flush/commit
         and post_process, and is ended in post_process_rows() so that its duration
         reflects the full message lifecycle for accurate metrics.
 
-        Returns the context token so callers can detach after flushing.
+        Returns the context token, so callers can detach after flushing, and the
+        message's result (None when the message failed or needed no action).
         """
         initialize_thread_local_storage(None)
         span, token = self._start_deferred_message_span(msg)
@@ -515,8 +515,8 @@ class HBIMessageConsumerBase:
         else:
             if span is None and OTEL_MQ_SLOW_MESSAGE_MS > 0:
                 self._emit_slow_message_span(msg, start_ns or 0, time.time_ns())
-            return token
-        return None
+            return token, result
+        return None, None
 
     def _record_processing_error(self, span, msg: Message, start_ns: int, exc: Exception) -> None:
         """Record error on live span or emit retroactive error span."""
@@ -604,7 +604,10 @@ class HBIMessageConsumerBase:
     def _run_batch(self, valid_messages: list) -> None:
         """Execute the batch processing logic (message handling, DB commit, post-processing).
 
-        The final flush makes pending creates visible to the before_commit outbox hook.
+        Each message is flushed individually inside _process_single_message_in_batch
+        so its SQL operations appear as children of its mq.process span. Writes that
+        a subclass deferred are flushed before commit, because the before_commit
+        outbox hook only sees rows that are already flushed.
         """
         with no_expire_on_commit(db.session):
             try:
@@ -616,11 +619,12 @@ class HBIMessageConsumerBase:
                     for msg in valid_messages:
                         self._process_single_message_in_batch(msg)
 
+                self._flush_deferred_writes()
+
                 # Suppress instrumentation during commit for host-ingestion topics.
                 # The before_commit event listener (outbox processing) runs SQL queries
                 # (SELECT/INSERT/DELETE) that would otherwise appear as orphaned root
                 # traces since per-message span contexts have already been detached.
-                self._flush_pending_host_creates()
                 with suppress_instrumentation() if self._has_upstream_trace else nullcontext():
                     db.session.commit()
                 committed_at_ns = time.time_ns()
@@ -880,7 +884,11 @@ class HostMessageConsumer(HBIMessageConsumerBase):
 
 
 class IngressMessageConsumer(HostMessageConsumer):
+    # Dedup facts of new hosts whose INSERTs wait for one shared flush.
+    # None when batching is off (single-message batches and retries).
     _pending_create_keys: set[tuple[str, str, str]] | None = None
+    _pending_create_count = 0
+    _deferred_flush_error: Exception | None = None
 
     @override
     def _run_batch(self, valid_messages: list) -> None:
@@ -890,41 +898,61 @@ class IngressMessageConsumer(HostMessageConsumer):
             super()._run_batch(valid_messages)
         finally:
             self._pending_create_keys = None
+            self._pending_create_count = 0
+            self._deferred_flush_error = None
 
     @staticmethod
     def _host_lookup_keys(host: Host, *, pending: bool = False) -> set[tuple[str, str, str]]:
+        """Return the facts dedup can match on, normalized the way PostgreSQL compares them."""
         keys = {
             (host.org_id, field, str(value))
             for field in ("provider_id", "subscription_manager_id")
             if (value := getattr(host, field)) is not None
         }
-        if host.id is not None:
-            keys.add((host.org_id, "id", str(host.id).replace("-", "").lower()))
+        # A pending host has no insights_id until its INSERT applies the default,
+        # and dedup can match that stored default.
         insights_id = host.insights_id or (DEFAULT_INSIGHTS_ID if pending else None)
         if insights_id is not None:
-            keys.add((host.org_id, "insights_id", str(insights_id).replace("-", "").lower()))
+            keys.add((host.org_id, "insights_id", UUID(str(insights_id)).hex))
         return keys
 
     @override
-    def _flush_pending_host_creates(self) -> None:
-        if self._pending_create_keys:
+    def _flush_deferred_writes(self) -> None:
+        if not self._pending_create_count:
+            return
+        try:
             # The INSERTs belong to several message traces. Keep the shared SQL
             # out of the span for the message that prompted the flush.
-            with suppress_instrumentation():
+            with suppress_instrumentation(), metrics.ingress_batched_host_insert_time.time():
                 db.session.flush()
+        except Exception as exc:
+            # A flush triggered while handling a later message is reported as that
+            # message's failure. Keep the error so the batch fails with it instead
+            # of the PendingRollbackError that follows.
+            self._deferred_flush_error = exc
+            raise
+        metrics.ingress_batched_host_insert_size.observe(self._pending_create_count)
+        self._pending_create_count = 0
+        if self._pending_create_keys is not None:
             self._pending_create_keys.clear()
 
     @override
     def _flush_message(self, result: OperationResult | None) -> None:
+        if self._deferred_flush_error is not None:
+            raise self._deferred_flush_error
+
         if (
             self._pending_create_keys is not None
             and isinstance(result, OperationResult)
             and result.event_type is EventType.created
         ):
             self._pending_create_keys.update(self._host_lookup_keys(result.row, pending=True))
+            self._pending_create_count += 1
             return
 
-        self._flush_pending_host_creates()
+        # Any other result flushes the waiting creates first. That flush also
+        # carries this message's own writes, so they are not traced either.
+        self._flush_deferred_writes()
         super()._flush_message(result)
 
     @override
@@ -959,15 +987,12 @@ class IngressMessageConsumer(HostMessageConsumer):
             log_add_host_attempt(logger, input_host, sp_fields_to_log, identity)
             processed_hosts = [result.row for result in self.processed_rows if result is not None]
             if self._pending_create_keys and self._pending_create_keys & self._host_lookup_keys(input_host):
-                # A matching pending create must be visible to the database
-                # fallback, even if the in-memory matcher misses it.
-                self._flush_pending_host_creates()
+                # Dedup could match a waiting create on these facts. Flush it so the
+                # database lookup sees it when the in-memory match misses, e.g. when
+                # the same UUID is formatted differently.
+                self._flush_deferred_writes()
             host_row, add_result = host_repository.add_host(
-                input_host,
-                identity,
-                operation_args=operation_args,
-                existing_hosts=processed_hosts,
-                before_update=self._flush_pending_host_creates if self._pending_create_keys else None,
+                input_host, identity, operation_args=operation_args, existing_hosts=processed_hosts
             )
 
             # Set owner_id on the persisted host
