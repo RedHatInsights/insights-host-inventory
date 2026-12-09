@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
@@ -1369,7 +1369,7 @@ wheels = [
 
 [[package]]
 name = "google-api-python-client"
-version = "2.203.0"
+version = "2.204.0"
 source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
 dependencies = [
     { name = "google-api-core" },
@@ -1378,9 +1378,9 @@ dependencies = [
     { name = "httplib2" },
     { name = "uritemplate" },
 ]
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/google-api-python-client/2.203.0/google_api_python_client-2.203.0.tar.gz", hash = "sha256:1ab7d533e189950ba7d1650949cf024363c259ff471d48f4d6c9420140977092", size = 16561154, upload-time = "2026-12-03T21:33:54.51Z" }
+sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/google-api-python-client/2.204.0/google_api_python_client-2.204.0.tar.gz", hash = "sha256:383e30162a18d39854ef119163b624cf31ae40473842ccc5baed2375c67abafd", size = 16639914, upload-time = "2026-12-08T15:56:21.393Z" }
 wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/google-api-python-client/2.203.0/google_api_python_client-2.203.0-py3-none-any.whl", hash = "sha256:4f47a0b88437200964d934c63d1018f60a0e2a9ee12e7fdf955928cb9597897d", size = 17167746, upload-time = "2026-12-03T21:33:51.591Z" },
+    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/google-api-python-client/2.204.0/google_api_python_client-2.204.0-py3-none-any.whl", hash = "sha256:761695192bc44ae7709cfe81fe198ffb586183419357d44488a16d735cd3f3da", size = 17241947, upload-time = "2026-12-08T15:56:18.767Z" },
 ]
 
 [[package]]
@@ -2067,6 +2067,7 @@ wheels = [
 [[package]]
 name = "iqe-host-inventory-plugin"
 source = { editable = "." }
+default-groups = "all"
 dependencies = [
     { name = "beautifulsoup4" },
     { name = "click" },
@@ -2078,12 +2079,13 @@ dependencies = [
     { name = "iqe-kessel-inventory-plugin" },
     { name = "iqe-turnpike-plugin" },
     { name = "kessel-sdk" },
+    { name = "kubernetes" },
     { name = "lxml" },
-    { name = "ocdeployer" },
     { name = "psycopg2-binary" },
     { name = "pytest" },
     { name = "pytest-html" },
     { name = "pytest-lazy-fixtures" },
+    { name = "pyyaml" },
     { name = "requests" },
     { name = "sqlalchemy" },
 ]
@@ -2102,17 +2104,18 @@ requires-dist = [
     { name = "faker" },
     { name = "google-api-python-client" },
     { name = "google-auth" },
-    { name = "iqe-bindings", specifier = ">=26.6.30.0" },
-    { name = "iqe-core", extras = ["imposed-constraints"], specifier = ">=26.12.5.1" },
+    { name = "iqe-bindings", specifier = ">=26.12.2" },
+    { name = "iqe-core", extras = ["imposed-constraints"], specifier = ">=26.12.7.0" },
     { name = "iqe-kessel-inventory-plugin", specifier = ">26.11.4.0" },
     { name = "iqe-turnpike-plugin" },
     { name = "kessel-sdk", specifier = ">=2.10.0" },
+    { name = "kubernetes" },
     { name = "lxml" },
-    { name = "ocdeployer" },
     { name = "psycopg2-binary" },
     { name = "pytest" },
     { name = "pytest-html" },
     { name = "pytest-lazy-fixtures" },
+    { name = "pyyaml" },
     { name = "requests" },
     { name = "sqlalchemy" },
 ]
@@ -3065,29 +3068,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ocdeployer"
-version = "5.7.11"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-dependencies = [
-    { name = "anytree" },
-    { name = "appdirs" },
-    { name = "cached-property" },
-    { name = "click" },
-    { name = "jinja2" },
-    { name = "kubernetes" },
-    { name = "ocviapy" },
-    { name = "prompter" },
-    { name = "pytz" },
-    { name = "pyyaml" },
-    { name = "sh" },
-    { name = "wait-for" },
-]
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/ocdeployer/5.7.11/ocdeployer-5.7.11.tar.gz", hash = "sha256:4f6a60ec694bd46a8e8c28b4e60030296f618b5cd0fc8c79ea8b6883156b62d2", size = 60800, upload-time = "2021-04-20T20:55:06.592Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/ocdeployer/5.7.11/ocdeployer-5.7.11-py3-none-any.whl", hash = "sha256:91279b5f6fa04aac93369a878e423f6463d4e0991b3dde315a9636c633bd8585", size = 42068, upload-time = "2021-04-20T20:55:05.529Z" },
-]
-
-[[package]]
 name = "ocviapy"
 version = "1.7.0"
 source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
@@ -3485,15 +3465,6 @@ dependencies = [
 sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/prompt-toolkit/3.0.53/prompt_toolkit-3.0.53.tar.gz", hash = "sha256:9ec8a0ad96d5c56148b3f914aa79c1564c3fde5d2e6b876e7bc327e353cf8fa6", size = 435492, upload-time = "2026-07-26T20:56:14.758Z" }
 wheels = [
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/prompt-toolkit/3.0.53/prompt_toolkit-3.0.53-py3-none-any.whl", hash = "sha256:01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2", size = 392288, upload-time = "2026-07-26T20:56:12.512Z" },
-]
-
-[[package]]
-name = "prompter"
-version = "0.3.10"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/prompter/0.3.10/prompter-0.3.10.tar.gz", hash = "sha256:07ac65696ec1ece934bd8b36cb901d36104c2be7f376cb52c695a6119d35ea9f", size = 19109, upload-time = "2015-11-15T04:45:27.208Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/prompter/0.3.10/prompter-0.3.10-py2.py3-none-any.whl", hash = "sha256:2cf1ae84255381247de1b9474e0725b2ad7ad5905954b3936c20fa03a84982b1", size = 7752, upload-time = "2015-11-15T04:44:58.529Z" },
 ]
 
 [[package]]
@@ -4294,15 +4265,6 @@ dependencies = [
 sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/python-slugify/9.2.1/python_slugify-9.2.1.tar.gz", hash = "sha256:6fc4952279d6f757f4d1a3f4818a2a712d17aeaa38e5123a44bda56df81fe37c", size = 69991, upload-time = "2026-12-07T14:00:40.036Z" }
 wheels = [
     { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/python-slugify/9.2.1/python_slugify-9.2.1-py3-none-any.whl", hash = "sha256:e8632a79ae1acda22ce0fc0d57e996dcd996fcb8fab6e4bfdf94c60ad7bfa0d8", size = 17558, upload-time = "2026-12-07T14:00:38.991Z" },
-]
-
-[[package]]
-name = "pytz"
-version = "2026.6"
-source = { registry = "https://nexus.corp.redhat.com/repository/cqt-pypi/simple" }
-sdist = { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/pytz/2026.6/pytz-2026.6.tar.gz", hash = "sha256:3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284", size = 318520, upload-time = "2026-10-29T09:05:47.011Z" }
-wheels = [
-    { url = "https://nexus.corp.redhat.com/repository/cqt-pypi/packages/pytz/2026.6/pytz-2026.6-py2.py3-none-any.whl", hash = "sha256:7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3", size = 506321, upload-time = "2026-10-29T09:05:45.14Z" },
 ]
 
 [[package]]
