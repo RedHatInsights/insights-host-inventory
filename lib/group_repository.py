@@ -37,8 +37,11 @@ from app.serialization import serialize_rbac_workspace_with_host_count
 from app.serialization import serialize_uuid
 from app.staleness_serialization import AttrDict
 from lib.batch_cache import ThreadLocalBatchCache
+from lib.db import pg_listen
+from lib.db import pg_unlisten
 from lib.db import raw_db_connection
 from lib.db import session_guard
+from lib.db import workspace_channel
 from lib.host_repository import get_host_counts_batch
 from lib.host_repository import get_host_list_by_id_list_from_db
 from lib.host_repository import host_exists
@@ -174,11 +177,12 @@ def _add_hosts_to_group(group_id: str, host_id_list: list[str], org_id: str):
 def wait_for_workspace_event(workspace_id: str, event_type: EventType, org_id: str, *, timeout: int = 5):
     # Use a separate psycopg2 connection (not from the SQLAlchemy pool) so we don't
     # contaminate the session's connection with ISOLATION_LEVEL_AUTOCOMMIT.
+    channel = workspace_channel(event_type.name)
     raw_conn = raw_db_connection()
     try:
         raw_conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
         cursor = raw_conn.cursor()
-        cursor.execute(f"LISTEN workspace_{event_type.name};")
+        pg_listen(cursor, channel)
         timeout_start = time.time()
         try:
             # It's possible that the MQ message may have already been processed,
@@ -199,7 +203,7 @@ def wait_for_workspace_event(workspace_id: str, event_type: EventType, org_id: s
                 raw_conn.notifies.clear()
                 time.sleep(0.1)
         finally:
-            cursor.execute(f"UNLISTEN workspace_{event_type.name};")
+            pg_unlisten(cursor, channel)
             cursor.close()
 
         raise TimeoutError("No workspace creation message consumed in time.")

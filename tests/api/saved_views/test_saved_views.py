@@ -1,8 +1,10 @@
+import json
 import uuid
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC
 from datetime import datetime
+from io import StringIO
 
 import pytest
 from starlette.testclient import TestClient
@@ -1004,13 +1006,17 @@ class TestUpdateView:
 
         assert_response_status(response_status, 403)
 
-    def test_403_for_non_owner(self, flask_client: TestClient, db_create_view: Callable) -> None:
+    def test_403_for_non_owner(
+        self, flask_client: TestClient, db_create_view: Callable, audit_output: StringIO
+    ) -> None:
         view = db_create_view(org_id=USER_IDENTITY["org_id"], created_by="98765432", org_wide=True)
 
         url = build_views_url(view_id=str(view.id))
         response_status, _ = do_request(flask_client.patch, url, USER_IDENTITY, {"name": "Hacked"})
 
         assert_response_status(response_status, 403)
+        (event,) = map(json.loads, audit_output.getvalue().splitlines())
+        assert (event["resource_type"], event["resource_id"]) == ("view", str(view.id))
 
     def test_404_for_nonexistent_view(self, flask_client: TestClient) -> None:
         url = build_views_url(view_id=str(uuid.uuid4()))
@@ -1048,13 +1054,17 @@ class TestDeleteView:
 
         assert_response_status(response_status, 403)
 
-    def test_403_for_non_owner(self, flask_client: TestClient, db_create_view: Callable) -> None:
+    def test_403_for_non_owner(
+        self, flask_client: TestClient, db_create_view: Callable, audit_output: StringIO
+    ) -> None:
         view = db_create_view(org_id=USER_IDENTITY["org_id"], created_by="98765432", org_wide=True)
 
         url = build_views_url(view_id=str(view.id))
         response_status, _ = do_request(flask_client.delete, url, USER_IDENTITY)
 
         assert_response_status(response_status, 403)
+        (event,) = map(json.loads, audit_output.getvalue().splitlines())
+        assert (event["resource_type"], event["resource_id"]) == ("view", str(view.id))
 
     def test_404_for_nonexistent_view(self, flask_client: TestClient) -> None:
         url = build_views_url(view_id=str(uuid.uuid4()))
