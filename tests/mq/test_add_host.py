@@ -28,6 +28,7 @@ from tests.helpers.system_profile_utils import mock_system_profile_specification
 from tests.helpers.system_profile_utils import system_profile_specification
 from tests.helpers.test_utils import OWNER_ID
 from tests.helpers.test_utils import SYSTEM_IDENTITY
+from tests.helpers.test_utils import USER_IDENTITY
 from tests.helpers.test_utils import YUM_REPO2
 from tests.helpers.test_utils import generate_random_string
 from tests.helpers.test_utils import generate_uuid
@@ -113,6 +114,28 @@ def test_add_host_update_reuses_validated_profile(mocker, mq_create_or_update_ho
     expected_values = original_values | updates
     expected_values["number_of_cpus"] = int(expected_values["number_of_cpus"])
     assert build_system_profile_from_normalized(db_get_host(created_host.id)) == expected_values
+
+
+@pytest.mark.parametrize(
+    ("system_profile", "absent_profile"),
+    (
+        pytest.param({"number_of_cpus": 8}, "dynamic_system_profile", id="static-only"),
+        pytest.param({"installed_packages": ["test-2.0-1.x86_64"]}, "static_system_profile", id="dynamic-only"),
+    ),
+)
+def test_add_host_partial_update_skips_empty_profile_row(
+    mq_create_or_update_host, db_get_host, system_profile, absent_profile
+):
+    host = minimal_host(insights_id=generate_uuid(), reporter="puptoo")
+    created_host = mq_create_or_update_host(host, identity=USER_IDENTITY)
+    host.system_profile = system_profile
+
+    updated_host = mq_create_or_update_host(host, identity=USER_IDENTITY)
+
+    assert updated_host.id == created_host.id
+    persisted = db_get_host(updated_host.id, org_id=USER_IDENTITY["org_id"])
+    assert build_system_profile_from_normalized(persisted) == system_profile
+    assert getattr(persisted, absent_profile) is None
 
 
 @pytest.mark.usefixtures("event_datetime_mock")

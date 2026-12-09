@@ -278,8 +278,7 @@ class LimitedHost(db.Model, HostTypeDeriver):
         with suppress(DetachedInstanceError):
             dynamic_data = self._profile_values(input_host.dynamic_system_profile)
         if static_data or dynamic_data:
-            keys = {"org_id": str(self.org_id), "host_id": str(self.id)}
-            self._apply_normalized_system_profiles(keys | static_data, keys | dynamic_data)
+            self._apply_normalized_system_profiles(static_data, dynamic_data)
 
     id = db.Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     account = db.Column(db.String(10))
