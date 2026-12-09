@@ -1,5 +1,6 @@
 from datetime import UTC
 from datetime import datetime
+from uuid import UUID
 
 import pytest
 from marshmallow import ValidationError as MarshmallowValidationError
@@ -11,6 +12,8 @@ from app.models import HostAppDataPatch
 from app.models import HostAppDataVulnerability
 from app.models import db
 from app.models.system_profile_dynamic import HostDynamicSystemProfile
+from app.models.utils import profile_value_changed
+from tests.helpers.test_utils import OWNER_ID
 from tests.helpers.test_utils import generate_uuid
 from tests.helpers.test_utils import get_sample_profile_data
 from tests.helpers.test_utils import now
@@ -487,3 +490,19 @@ def test_multiple_app_data_records_same_host(db_create_host):
     assert advisor_retrieved.recommendations == 5
     assert vuln_retrieved.total_cves == 150
     assert patch_retrieved.advisories_rhsa_installable == 25
+
+
+@pytest.mark.parametrize(
+    ("current", "new", "expected"),
+    (
+        pytest.param(UUID(OWNER_ID), OWNER_ID, False, id="same-uuid"),
+        pytest.param(UUID(OWNER_ID), OWNER_ID.upper(), False, id="same-uuid-uppercase"),
+        pytest.param(UUID(OWNER_ID), generate_uuid(), True, id="different-uuid"),
+        pytest.param(UUID(OWNER_ID), "not-a-uuid", True, id="invalid-uuid"),
+        pytest.param(None, OWNER_ID, True, id="unset"),
+        pytest.param({"name": "RHEL", "major": 9}, {"major": 9, "name": "RHEL"}, False, id="same-dict"),
+        pytest.param(["vim"], ["vim", "gcc"], True, id="different-list"),
+    ),
+)
+def test_profile_value_changed(current, new, expected):
+    assert profile_value_changed(current, new) is expected

@@ -75,6 +75,7 @@ from app.models import host_app_data
 from app.models import schemas as model_schemas
 from app.models.system_profile_static import HostStaticSystemProfile
 from app.models.utils import StalenessCache
+from app.models.utils import profile_value_changed
 from app.payload_tracker import PayloadTrackerContext
 from app.payload_tracker import PayloadTrackerProcessingContext
 from app.payload_tracker import get_payload_tracker
@@ -1331,10 +1332,11 @@ def _set_owner(host: Host, identity: Identity) -> None:
         # Determine the owner_id based on reporter
         reporter = host.reporter
         if reporter in ["rhsm-conduit", "rhsm-system-profile-bridge"] and host.subscription_manager_id:
-            host.static_system_profile.owner_id = _formatted_uuid(host.subscription_manager_id)
+            owner_id = _formatted_uuid(host.subscription_manager_id)
         else:
-            # Always update to the current identity's CN
-            host.static_system_profile.owner_id = cn
+            owner_id = cn
+        if profile_value_changed(host.static_system_profile.owner_id, owner_id):
+            host.static_system_profile.owner_id = owner_id
 
 
 # Due to RHCLOUD-3610 we're receiving messages with invalid unicode code points (invalid surrogate pairs)

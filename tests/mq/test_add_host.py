@@ -9,12 +9,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import event as sqlalchemy_event
 
 from app.culling import CONVENTIONAL_TIME_TO_DELETE_SECONDS
 from app.culling import CONVENTIONAL_TIME_TO_STALE_SECONDS
 from app.culling import CONVENTIONAL_TIME_TO_STALE_WARNING_SECONDS
 from app.exceptions import InventoryException
 from app.exceptions import ValidationException
+from app.models import db
 from app.models import system_profile_transformer
 from app.queue.events import EventType
 from app.queue.host_mq import IngressMessageConsumer
@@ -112,6 +114,7 @@ def test_add_host_update_reuses_validated_profile(mocker, mq_create_or_update_ho
     assert updated_host.id == created_host.id
     validate.assert_called_once()
     expected_values = original_values | updates
+    # The input uses strings in the changed cases to exercise validation and coercion.
     expected_values["number_of_cpus"] = int(expected_values["number_of_cpus"])
     assert build_system_profile_from_normalized(db_get_host(created_host.id)) == expected_values
 
@@ -136,6 +139,27 @@ def test_add_host_partial_update_skips_empty_profile_row(
     persisted = db_get_host(updated_host.id, org_id=USER_IDENTITY["org_id"])
     assert build_system_profile_from_normalized(persisted) == system_profile
     assert getattr(persisted, absent_profile) is None
+
+
+def test_add_host_unchanged_profile_skips_profile_writes(mq_create_or_update_host):
+    host = minimal_host(insights_id=generate_uuid(), system_profile=valid_system_profile(owner_id=OWNER_ID))
+    mq_create_or_update_host(host)
+    # Reload the profiles from the database so the UUID columns hold uuid.UUID values.
+    db.session.expire_all()
+
+    statements: list[str] = []
+
+    def _capture_sql(conn, clauseelement, multiparams, params, execution_options):  # noqa: ARG001
+        statements.append(str(clauseelement).lower())
+
+    sqlalchemy_event.listen(db.engine, "before_execute", _capture_sql)
+    try:
+        mq_create_or_update_host(host)
+    finally:
+        sqlalchemy_event.remove(db.engine, "before_execute", _capture_sql)
+
+    assert any(sql.startswith("update hbi.hosts") for sql in statements)
+    assert not [sql for sql in statements if sql.startswith("update") and "system_profiles_" in sql]
 
 
 @pytest.mark.usefixtures("event_datetime_mock")
