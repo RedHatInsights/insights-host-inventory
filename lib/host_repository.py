@@ -380,7 +380,7 @@ def matches_at_least_one_canonical_fact_filter_in_memory(host: Host, canonical_f
 
 
 def update_system_profile(input_host: Host | LimitedHost, identity: Identity):
-    static_data, dynamic_data = input_host.normalized_system_profile_values()
+    static_data, dynamic_data = input_host.validated_system_profile_values()
     if not (static_data or dynamic_data):
         raise InventoryException(
             title="Invalid request", detail="Cannot update System Profile, since no System Profile data was provided."
@@ -400,7 +400,7 @@ def update_system_profile(input_host: Host | LimitedHost, identity: Identity):
         logger.debug("Updating system profile on an existing host")
         logger.debug(f"existing host = {existing_host}")
 
-        existing_host.update_normalized_system_profile(static_data, dynamic_data)
+        existing_host.apply_validated_system_profile(static_data, dynamic_data)
 
         metrics.update_host_count.inc()
         logger.debug("Updated system profile for host (uncommitted):%s", existing_host)

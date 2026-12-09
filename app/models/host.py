@@ -271,8 +271,8 @@ class LimitedHost(db.Model, HostTypeDeriver):
             }
         )
 
-    def normalized_system_profile_values(self) -> tuple[dict, dict]:
-        """Return the validated static and dynamic values for an update."""
+    def validated_system_profile_values(self) -> tuple[dict, dict]:
+        """Return the static and dynamic values validated when this host was constructed."""
         return (
             self._profile_values(self.static_system_profile),
             self._profile_values(self.dynamic_system_profile),
@@ -432,7 +432,7 @@ class Host(LimitedHost):
         self.reporter = input_host.reporter
 
         if update_system_profile:
-            self.update_normalized_system_profile(*input_host.normalized_system_profile_values())
+            self.apply_validated_system_profile(*input_host.validated_system_profile_values())
 
         self._update_last_check_in_date()
         self._update_per_reporter_staleness(input_host.reporter)
@@ -597,7 +597,8 @@ class Host(LimitedHost):
         except Exception as e:
             logger.warning("Failed to update normalized system profile tables for host %s: %s", self.id, str(e))
 
-    def update_normalized_system_profile(self, static_data: dict, dynamic_data: dict) -> None:
+    def apply_validated_system_profile(self, static_data: dict, dynamic_data: dict) -> None:
+        """Apply values from validated_system_profile_values(). They are not validated again."""
         logger.debug("Updating host's (id=%s) system profile", self.id)
 
         try:
