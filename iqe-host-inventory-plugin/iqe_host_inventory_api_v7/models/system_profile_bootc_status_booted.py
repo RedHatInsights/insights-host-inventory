@@ -33,13 +33,13 @@ class SystemProfileBootcStatusBooted(BaseModel):
     image: Annotated[str, Field(strict=True, max_length=128)] | None = Field(
         default=None, description="Name of the image"
     )
-    image_digest: Annotated[str, Field(strict=True, max_length=128)] | None = Field(
+    image_digest: Annotated[str, Field(strict=True, max_length=135)] | None = Field(
         default=None, description="Digest of the image"
     )
     cached_image: Annotated[str, Field(strict=True, max_length=128)] | None = Field(
         default=None, description="Name of the image"
     )
-    cached_image_digest: Annotated[str, Field(strict=True, max_length=128)] | None = Field(
+    cached_image_digest: Annotated[str, Field(strict=True, max_length=135)] | None = Field(
         default=None, description="Digest of the image"
     )
     additional_properties: dict[str, Any] = {}
@@ -56,8 +56,12 @@ class SystemProfileBootcStatusBooted(BaseModel):
         if value is None:
             return value
 
-        if not re.match(r"^(sha256\:)[a-fA-F0-9]{64}$", value):
-            raise ValueError(r"must validate the regular expression /^(sha256\:)[a-fA-F0-9]{64}$/")
+        if not re.match(
+            r"^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$", value
+        ):
+            raise ValueError(
+                r"must validate the regular expression /^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$/"
+            )
         return value
 
     @field_validator("cached_image_digest")
@@ -66,8 +70,12 @@ class SystemProfileBootcStatusBooted(BaseModel):
         if value is None:
             return value
 
-        if not re.match(r"^(sha256\:)[a-fA-F0-9]{64}$", value):
-            raise ValueError(r"must validate the regular expression /^(sha256\:)[a-fA-F0-9]{64}$/")
+        if not re.match(
+            r"^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$", value
+        ):
+            raise ValueError(
+                r"must validate the regular expression /^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$/"
+            )
         return value
 
     model_config = ConfigDict(
