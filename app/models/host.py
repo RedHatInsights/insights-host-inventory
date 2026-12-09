@@ -1,5 +1,6 @@
 import uuid
 from contextlib import suppress
+from copy import deepcopy
 from datetime import datetime
 
 from dateutil.parser import isoparse
@@ -16,6 +17,7 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import relationship
 from sqlalchemy.orm import validates
+from sqlalchemy.orm.exc import DetachedInstanceError
 
 from app.common import inventory_config
 from app.config import CANONICAL_FACTS_FIELDS
@@ -229,9 +231,10 @@ class LimitedHost(db.Model, HostTypeDeriver):
             self._update_derived_host_type()
             return
 
-        # Transform and validate the data
         static_data, dynamic_data = validate_and_transform(str(self.org_id), str(self.id), input_system_profile)
+        self._apply_normalized_system_profiles(static_data, dynamic_data)
 
+    def _apply_normalized_system_profiles(self, static_data: dict, dynamic_data: dict) -> None:
         # Keys that are managed automatically and should not be updated from input
         skip_keys = {"org_id", "host_id"}
 
@@ -254,6 +257,29 @@ class LimitedHost(db.Model, HostTypeDeriver):
                 self.dynamic_system_profile = HostDynamicSystemProfile(**dynamic_data)
 
         self._update_derived_host_type()
+
+    @staticmethod
+    def _profile_values(profile: HostStaticSystemProfile | HostDynamicSystemProfile | None) -> dict:
+        if profile is None:
+            return {}
+        return deepcopy(
+            {
+                column.key: value
+                for column in profile.__table__.columns
+                if not column.primary_key and (value := getattr(profile, column.key)) is not None
+            }
+        )
+
+    def _update_system_profile_from_host(self, input_host: LimitedHost) -> None:
+        # The incoming host's constructor has already validated and split the profile.
+        static_data, dynamic_data = {}, {}
+        with suppress(DetachedInstanceError):
+            static_data = self._profile_values(input_host.static_system_profile)
+        with suppress(DetachedInstanceError):
+            dynamic_data = self._profile_values(input_host.dynamic_system_profile)
+        if static_data or dynamic_data:
+            keys = {"org_id": str(self.org_id), "host_id": str(self.id)}
+            self._apply_normalized_system_profiles(keys | static_data, keys | dynamic_data)
 
     id = db.Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     account = db.Column(db.String(10))
@@ -409,12 +435,7 @@ class Host(LimitedHost):
         self.reporter = input_host.reporter
 
         if update_system_profile:
-            # Get system profile data from the serialized representation
-            from app.serialization import build_system_profile_from_normalized
-
-            system_profile = build_system_profile_from_normalized(input_host)
-            if system_profile:
-                self.update_system_profile(system_profile)
+            self.update_system_profile(input_host)
 
         self._update_last_check_in_date()
         self._update_per_reporter_staleness(input_host.reporter)
@@ -571,11 +592,14 @@ class Host(LimitedHost):
             self.facts[namespace] = facts_dict
         orm.attributes.flag_modified(self, "facts")
 
-    def update_system_profile(self, input_system_profile: dict):
+    def update_system_profile(self, input_system_profile: dict | LimitedHost):
         logger.debug("Updating host's (id=%s) system profile", self.id)
 
         try:
-            self._add_or_update_normalized_system_profiles(input_system_profile)
+            if isinstance(input_system_profile, LimitedHost):
+                self._update_system_profile_from_host(input_system_profile)
+            else:
+                self._add_or_update_normalized_system_profiles(input_system_profile)
         except Exception as e:
             logger.warning("Failed to update normalized system profile tables for host %s: %s", self.id, str(e))
 
