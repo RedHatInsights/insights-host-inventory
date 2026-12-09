@@ -49,6 +49,7 @@ def _delete_host_db_records(
     locked_hosts = (
         select_query.session.query(Host)
         .join(candidates, (Host.id == candidates.c.id) & (Host.org_id == candidates.c.org_id))
+        .order_by(Host.org_id, Host.id)
         .with_for_update(of=Host)
         .populate_existing()
     )

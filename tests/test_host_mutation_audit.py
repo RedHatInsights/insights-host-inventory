@@ -165,9 +165,10 @@ def test_reaper_without_culled_hosts_has_no_mutation_audit(run_audited_reaper, d
 
 
 def test_reaper_locks_selected_hosts_until_commit(
-    run_audited_reaper, culled_audit_hosts, inventory_config, audit_output, monkeypatch
+    run_audited_reaper, culled_audit_hosts, inventory_config, audit_output, monkeypatch, mocker
 ):
     inventory_config.host_delete_chunk_size = 10
+    lock_rows = mocker.spy(type(Host.query), "with_for_update")
     original_delete = host_delete._delete_host
     blocked = []
 
@@ -188,6 +189,10 @@ def test_reaper_locks_selected_hosts_until_commit(
     monkeypatch.setattr(host_delete, "_delete_host", delete_with_competing_writer)
     run_audited_reaper()
     assert blocked == [True], "Another transaction must not remove a host already selected for deletion"
+    lock_rows.assert_called_once()
+    lock_sql = str(lock_rows.spy_return.statement.compile(dialect=db.engine.dialect))
+    host_table = Host.__table__.fullname
+    assert f"ORDER BY {host_table}.org_id, {host_table}.id FOR UPDATE OF hosts" in lock_sql
     events = records(audit_output)
     assert len(events) == len(culled_audit_hosts)
     for event in events:
