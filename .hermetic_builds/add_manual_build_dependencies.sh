@@ -7,8 +7,8 @@ pipenv==2025.0.4
 wheel==0.45.1
 flit_core<4,>=3.8
 virtualenv>=21.15.14
-hatch-vcs==0.4.0
-hatchling==1.27.0
+hatch-vcs==0.5.0
+hatchling==1.33.0
 calver==2025.4.17
 tomli==2.0.2
 setuptools-scm==8.2.1
