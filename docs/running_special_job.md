@@ -4,11 +4,11 @@ A recent update to the Hosts table in the Host-Inventory database required updat
 The problem was solved by hard-coding the new image in a new CJI definition in the [Clowdapp template](https://github.com/RedHatInsights/insights-host-inventory/blob/f12eeec16cda33d9e90dfdcd2999deb2bb03604f/deploy/clowdapp.yml#L630) and then updating the [SaaS file](https://gitlab.cee.redhat.com/service/app-interface/-/blob/master/data/services/insights/host-inventory/deploy-clowder.yml) to explicitly use an [IMAGE_TAG](https://gitlab.cee.redhat.com/service/app-interface/-/blob/master/data/services/insights/host-inventory/deploy-clowder.yml#L99) for deploying the parent clowdapp, host-inventory.
 
 ## Steps
-1.  Create/update the script as required by the job and create a pull request, which should automatically build a Quay image via continuous integration, e.g. quay.io/cloudservices/insights-inventory:bca5615
+1.  Create/update the script as required by the job and merge the pull request. Konflux builds and releases an image tagged with the commit SHA, e.g. quay.io/redhat-services-prod/insights-management-tenant/insights-host-inventory/insights-host-inventory:bca5615
     ```bash
     - name: just-host-synchronizer
       podSpec:
-        image: quay.io/cloudservices/insights-inventory:bca5615
+        image: quay.io/redhat-services-prod/insights-management-tenant/insights-host-inventory/insights-host-inventory:bca5615
         restartPolicy: OnFailure
         command:
           - /bin/sh
