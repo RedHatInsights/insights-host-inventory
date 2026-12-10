@@ -1,5 +1,3 @@
-import base64
-import json
 import os
 from os.path import join
 
@@ -175,27 +173,6 @@ def _get_field_filter(field_name, props):
         return _get_field_filter(None, props["items"])
 
     return field_type
-
-
-def process_identity_header(encoded_id_header):
-    decoded_id_header = base64.b64decode(encoded_id_header).decode("utf-8")
-    id_header_dict = json.loads(decoded_id_header)
-    identity = id_header_dict.get("identity", {})
-    org_id = identity.get("org_id")
-    id_type = identity.get("type")
-    access_id = None
-    if id_type == "User":
-        access_id = identity.get("user", {}).get("user_id")
-        if not access_id:
-            access_id = identity.get("user", {}).get("username")
-    if id_type == "ServiceAccount":
-        access_id = identity.get("service_account", {}).get("client_id")
-    if id_type == "System":
-        access_id = identity.get("system", {}).get("cn")
-    if not org_id or not access_id:
-        message = f"Invalid identity encountered; id_type={id_type} org_id={org_id}, access_id={access_id}."
-        raise Exception(message)  # TODO: Raise more specific exception
-    return org_id, access_id
 
 
 def process_spec(spec):
