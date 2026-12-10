@@ -252,6 +252,13 @@ def test_validation_with_invalid_identity_trusted_identity():
         from_bearer_token("InvalidPassword")
 
 
+@pytest.mark.parametrize("token", ("ImaSecre", "ImaSecretToo", "ImaSecrét"), ids=("prefix", "longer", "non-ascii"))
+def test_validation_wrong_token_trusted_identity(token):
+    with set_environment({SHARED_SECRET_ENV_VAR: SHARED_SECRET}):
+        with pytest.raises(ValueError):
+            _build_id(token)
+
+
 def test_validation_env_var_not_set_trusted_identity():
     with set_environment({}):
         with pytest.raises(ValueError):

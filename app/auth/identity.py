@@ -4,6 +4,7 @@ import os
 from base64 import b64decode
 from base64 import b64encode
 from enum import StrEnum
+from hmac import compare_digest
 from json import dumps
 from json import loads
 from typing import Any
@@ -62,7 +63,7 @@ class Identity:
             shared_secret = os.getenv(SHARED_SECRET_ENV_VAR)
             if not shared_secret:
                 logger.warning("%s environment variable is not set", SHARED_SECRET_ENV_VAR)
-            if self.token != shared_secret:
+            if not shared_secret or not compare_digest(self.token.encode(), shared_secret.encode()):
                 raise ValueError("Invalid credentials")
 
             threadctx.account_number = "<<TRUSTED IDENTITY>>"
