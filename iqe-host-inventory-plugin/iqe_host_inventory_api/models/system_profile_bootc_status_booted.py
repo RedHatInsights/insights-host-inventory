@@ -125,18 +125,18 @@ class SystemProfileBootcStatusBooted:
         if (
             self.local_vars_configuration.client_side_validation
             and image_digest is not None
-            and len(image_digest) > 128
+            and len(image_digest) > 135
         ):
             raise ValueError(
-                "Invalid value for `image_digest`, length must be less than or equal to `128`"
+                "Invalid value for `image_digest`, length must be less than or equal to `135`"
             )
         if (
             self.local_vars_configuration.client_side_validation
             and image_digest is not None
-            and not re.search(r"^(sha256\:)[a-fA-F0-9]{64}$", image_digest)
+            and not re.search(r"^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$", image_digest)
         ):
             raise ValueError(
-                r"Invalid value for `image_digest`, must be a follow pattern or equal to `/^(sha256\:)[a-fA-F0-9]{64}$/`"
+                r"Invalid value for `image_digest`, must be a follow pattern or equal to `/^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$/`"
             )
 
         self._image_digest = image_digest
@@ -195,18 +195,18 @@ class SystemProfileBootcStatusBooted:
         if (
             self.local_vars_configuration.client_side_validation
             and cached_image_digest is not None
-            and len(cached_image_digest) > 128
+            and len(cached_image_digest) > 135
         ):
             raise ValueError(
-                "Invalid value for `cached_image_digest`, length must be less than or equal to `128`"
+                "Invalid value for `cached_image_digest`, length must be less than or equal to `135`"
             )
         if (
             self.local_vars_configuration.client_side_validation
             and cached_image_digest is not None
-            and not re.search(r"^(sha256\:)[a-fA-F0-9]{64}$", cached_image_digest)
+            and not re.search(r"^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$", cached_image_digest)
         ):
             raise ValueError(
-                r"Invalid value for `cached_image_digest`, must be a follow pattern or equal to `/^(sha256\:)[a-fA-F0-9]{64}$/`"
+                r"Invalid value for `cached_image_digest`, must be a follow pattern or equal to `/^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$/`"
             )
 
         self._cached_image_digest = cached_image_digest

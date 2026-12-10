@@ -463,6 +463,9 @@ INVALID_SYSTEM_PROFILES: tuple[dict, ...] = (
             }
         }
     },
+    {"bootc_status": {"booted": {"image_digest": "sha384:" + "a" * 64}}},
+    {"bootc_status": {"staged": {"cached_image_digest": "sha512:" + "a" * 127}}},
+    {"bootc_status": {"rollback": {"image_digest": "sha512:" + "z" * 128}}},
     {
         "system_purpose": {
             "usage": "foo",
@@ -1130,6 +1133,13 @@ VALID_SYSTEM_PROFILES: tuple[dict, ...] = (
                 "image": "192.168.124.1:5000/bootc-insights:latest",
                 "image_digest": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223",
             }
+        }
+    },
+    {
+        "bootc_status": {
+            "booted": {"image_digest": "sha384:" + "a" * 96, "cached_image_digest": "sha512:" + "b" * 128},
+            "rollback": {"image_digest": "sha512:" + "c" * 128, "cached_image_digest": "sha384:" + "d" * 96},
+            "staged": {"image_digest": "sha384:" + "e" * 96, "cached_image_digest": "sha512:" + "f" * 128},
         }
     },
     {"system_purpose": {"usage": "Production", "role": "Red Hat Enterprise Linux Server", "sla": "Premium"}},
