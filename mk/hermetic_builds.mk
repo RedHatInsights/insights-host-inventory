@@ -104,8 +104,9 @@ $(hermetic_builds_dir)/rpms.lock.yaml: $(hermetic_builds_dir)/rpms.in.yaml
 		exit 1; \
 	fi
 
-# Generate requirements-bootstrap.txt: the hash-pinned packages that Dockerfile and
-# Dockerfile.upstream install with pip before `uv sync`. The uv pin comes from uv-build-version.
+# Generate requirements-bootstrap.txt: the hash-pinned packages that Dockerfile,
+# Dockerfile.upstream and dev.dockerfile install with pip before `uv sync`.
+# The uv pin comes from uv-build-version.
 # Usage: make generate-bootstrap-requirements [DUMB_INIT_VERSION=<version>]
 DUMB_INIT_VERSION ?= 1.2.5.post1
 
