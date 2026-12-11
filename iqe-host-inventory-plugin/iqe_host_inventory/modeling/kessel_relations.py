@@ -121,11 +121,7 @@ class HBIKesselRelationsGRPC:
         logger.info(
             f"Reading tuples from Kessel Inventory via Turnpike with filter:\n{filter_dict}"
         )
-        url = (
-            f"{self.turnpike_base_url}/inventory/read_tuples/"
-            if "stage" in self.env.lower()
-            else f"{self.turnpike_base_url}/relations/read_tuples/"
-        )
+        url = f"{self.turnpike_base_url}/inventory/read_tuples/"
         return self.turnpike_http_client.post(url, json={"filter": filter_dict})
 
     def read_tuples_turnpike(self, filter: RelationTupleFilter) -> list[Relationship]:
