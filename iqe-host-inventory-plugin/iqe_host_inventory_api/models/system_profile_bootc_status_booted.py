@@ -94,10 +94,10 @@ class SystemProfileBootcStatusBooted:
         if (
             self.local_vars_configuration.client_side_validation
             and image is not None
-            and len(image) > 128
+            and len(image) > 520
         ):
             raise ValueError(
-                "Invalid value for `image`, length must be less than or equal to `128`"
+                "Invalid value for `image`, length must be less than or equal to `520`"
             )
 
         self._image = image
@@ -164,10 +164,10 @@ class SystemProfileBootcStatusBooted:
         if (
             self.local_vars_configuration.client_side_validation
             and cached_image is not None
-            and len(cached_image) > 128
+            and len(cached_image) > 520
         ):
             raise ValueError(
-                "Invalid value for `cached_image`, length must be less than or equal to `128`"
+                "Invalid value for `cached_image`, length must be less than or equal to `520`"
             )
 
         self._cached_image = cached_image

@@ -749,11 +749,13 @@ $defs:
           booted:
             type: object
             properties:
-              image:
+              image: &bootc_image
                 description: Name of the image
                 type: string
                 example: "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest"
-                maxLength: 128
+                # Fits a full OCI reference pinned to a SHA-512 digest:
+                # name (255) + ":" + tag (128) + "@sha512:" + digest (128)
+                maxLength: 520
                 x-wildcard: true
               image_digest: &bootc_image_digest
                 description: Digest of the image
@@ -761,46 +763,21 @@ $defs:
                 example: 'sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223'
                 maxLength: 135
                 pattern: '^(?:sha256:[a-fA-F0-9]{64}|sha384:[a-fA-F0-9]{96}|sha512:[a-fA-F0-9]{128})$'
-              cached_image:
-                description: Name of the image
-                type: string
-                example: "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest"
-                maxLength: 128
-                x-wildcard: true
+              cached_image: *bootc_image
               cached_image_digest: *bootc_image_digest
           rollback:
             type: object
             properties:
-              image:
-                description: Name of the image
-                type: string
-                example: "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest"
-                maxLength: 128
-                x-wildcard: true
+              image: *bootc_image
               image_digest: *bootc_image_digest
-              cached_image:
-                description: Name of the image
-                type: string
-                example: "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest"
-                maxLength: 128
-                x-wildcard: true
+              cached_image: *bootc_image
               cached_image_digest: *bootc_image_digest
           staged:
             type: object
             properties:
-              image:
-                description: Name of the image
-                type: string
-                example: "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest"
-                maxLength: 128
-                x-wildcard: true
+              image: *bootc_image
               image_digest: *bootc_image_digest
-              cached_image:
-                description: Name of the image
-                type: string
-                example: "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest"
-                maxLength: 128
-                x-wildcard: true
+              cached_image: *bootc_image
               cached_image_digest: *bootc_image_digest
       conversions:
         description: Object containing information about 3rd party migration on instances
