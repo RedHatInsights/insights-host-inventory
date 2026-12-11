@@ -1,5 +1,7 @@
+import uuid
 from datetime import UTC
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm.base import instance_state
@@ -77,6 +79,20 @@ def _set_display_name_on_save(context):
 
 def _time_now():
     return datetime.now(UTC)
+
+
+def profile_value_changed(current: Any, new: Any) -> bool:
+    """Compare a stored system profile value with an incoming one.
+
+    UUID columns load from the database as uuid.UUID, but validated input carries
+    strings. A plain comparison would always report a change and issue an UPDATE.
+    """
+    if isinstance(current, uuid.UUID) and isinstance(new, str):
+        try:
+            return current != uuid.UUID(new)
+        except ValueError:
+            return True
+    return current != new
 
 
 def deleted_by_this_query(model):

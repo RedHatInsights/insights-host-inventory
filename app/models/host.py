@@ -34,6 +34,7 @@ from app.models.system_profile_static import HostStaticSystemProfile
 from app.models.utils import _set_display_name_on_save
 from app.models.utils import _time_now
 from app.models.utils import get_staleness_obj
+from app.models.utils import profile_value_changed
 from app.utils import Tag
 
 logger = get_logger(__name__)
@@ -56,12 +57,12 @@ def _preserve_rhsm_workload_fields(merged: dict, incoming: dict, existing: dict)
     from *existing* into *merged* when the RHSM reporter did not send them.
     """
     for workload_key, preserved_field in RHSM_PRESERVED_WORKLOAD_FIELDS:
-        if workload_key not in merged:
+        if workload_key not in incoming:
             continue
-        incoming_workload: dict = incoming.get(workload_key, {})
+        incoming_workload: dict = incoming[workload_key]
         existing_workload: dict = existing.get(workload_key, {})
         if preserved_field not in incoming_workload and preserved_field in existing_workload:
-            merged[workload_key][preserved_field] = existing_workload[preserved_field]
+            merged[workload_key] = {**merged[workload_key], preserved_field: existing_workload[preserved_field]}
 
 
 class LimitedHost(db.Model, HostTypeDeriver):
@@ -218,7 +219,7 @@ class LimitedHost(db.Model, HostTypeDeriver):
                 if merged != existing:
                     setattr(profile, key, merged)
             else:
-                if getattr(profile, key, None) != value:
+                if profile_value_changed(getattr(profile, key, None), value):
                     setattr(profile, key, value)
 
     def _add_or_update_normalized_system_profiles(self, input_system_profile: dict):
@@ -229,9 +230,10 @@ class LimitedHost(db.Model, HostTypeDeriver):
             self._update_derived_host_type()
             return
 
-        # Transform and validate the data
         static_data, dynamic_data = validate_and_transform(str(self.org_id), str(self.id), input_system_profile)
+        self._apply_normalized_system_profiles(static_data, dynamic_data)
 
+    def _apply_normalized_system_profiles(self, static_data: dict, dynamic_data: dict) -> None:
         # Keys that are managed automatically and should not be updated from input
         skip_keys = {"org_id", "host_id"}
 
@@ -254,6 +256,23 @@ class LimitedHost(db.Model, HostTypeDeriver):
                 self.dynamic_system_profile = HostDynamicSystemProfile(**dynamic_data)
 
         self._update_derived_host_type()
+
+    @staticmethod
+    def _profile_values(profile: HostStaticSystemProfile | HostDynamicSystemProfile | None) -> dict:
+        if profile is None:
+            return {}
+        return {
+            column.key: value
+            for column in profile.__table__.columns
+            if not column.primary_key and (value := getattr(profile, column.key)) is not None
+        }
+
+    def validated_system_profile_values(self) -> tuple[dict, dict]:
+        """Return the static and dynamic values validated when this host was constructed."""
+        return (
+            self._profile_values(self.static_system_profile),
+            self._profile_values(self.dynamic_system_profile),
+        )
 
     id = db.Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     account = db.Column(db.String(10))
@@ -409,12 +428,7 @@ class Host(LimitedHost):
         self.reporter = input_host.reporter
 
         if update_system_profile:
-            # Get system profile data from the serialized representation
-            from app.serialization import build_system_profile_from_normalized
-
-            system_profile = build_system_profile_from_normalized(input_host)
-            if system_profile:
-                self.update_system_profile(system_profile)
+            self.apply_validated_system_profile(*input_host.validated_system_profile_values())
 
         self._update_last_check_in_date()
         self._update_per_reporter_staleness(input_host.reporter)
@@ -576,6 +590,16 @@ class Host(LimitedHost):
 
         try:
             self._add_or_update_normalized_system_profiles(input_system_profile)
+        except Exception as e:
+            logger.warning("Failed to update normalized system profile tables for host %s: %s", self.id, str(e))
+
+    def apply_validated_system_profile(self, static_data: dict, dynamic_data: dict) -> None:
+        """Apply values from validated_system_profile_values(). They are not validated again."""
+        logger.debug("Updating host's (id=%s) system profile", self.id)
+
+        try:
+            if static_data or dynamic_data:
+                self._apply_normalized_system_profiles(static_data, dynamic_data)
         except Exception as e:
             logger.warning("Failed to update normalized system profile tables for host %s: %s", self.id, str(e))
 

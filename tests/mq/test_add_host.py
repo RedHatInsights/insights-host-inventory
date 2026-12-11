@@ -9,14 +9,18 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import event as sqlalchemy_event
 
 from app.culling import CONVENTIONAL_TIME_TO_DELETE_SECONDS
 from app.culling import CONVENTIONAL_TIME_TO_STALE_SECONDS
 from app.culling import CONVENTIONAL_TIME_TO_STALE_WARNING_SECONDS
 from app.exceptions import InventoryException
 from app.exceptions import ValidationException
+from app.models import db
+from app.models import system_profile_transformer
 from app.queue.events import EventType
 from app.queue.host_mq import IngressMessageConsumer
+from app.serialization import build_system_profile_from_normalized
 from tests.helpers.api_utils import build_hosts_url
 from tests.helpers.db_utils import create_reference_host_in_db
 from tests.helpers.mq_utils import FakeMessage
@@ -26,6 +30,7 @@ from tests.helpers.system_profile_utils import mock_system_profile_specification
 from tests.helpers.system_profile_utils import system_profile_specification
 from tests.helpers.test_utils import OWNER_ID
 from tests.helpers.test_utils import SYSTEM_IDENTITY
+from tests.helpers.test_utils import USER_IDENTITY
 from tests.helpers.test_utils import YUM_REPO2
 from tests.helpers.test_utils import generate_random_string
 from tests.helpers.test_utils import generate_uuid
@@ -86,6 +91,75 @@ def test_add_host_with_system_profile(mq_create_or_update_host):
     key, event, headers = mq_create_or_update_host(host, return_all_data=True)
 
     assert_mq_host_data(key, event, expected_results, host_keys_to_check)
+
+
+@pytest.mark.parametrize(
+    ("updates", "partial"),
+    (
+        pytest.param({}, False, id="unchanged"),
+        pytest.param({"number_of_cpus": "8", "installed_packages": ["test-2.0-1.x86_64"]}, False, id="changed"),
+        pytest.param({"number_of_cpus": "6"}, True, id="partial"),
+    ),
+)
+def test_add_host_update_reuses_validated_profile(mocker, mq_create_or_update_host, db_get_host, updates, partial):
+    original_profile = valid_system_profile(owner_id=OWNER_ID)
+    host = minimal_host(insights_id=generate_uuid(), system_profile=original_profile)
+    created_host = mq_create_or_update_host(host)
+    original_values = build_system_profile_from_normalized(db_get_host(created_host.id))
+    validate = mocker.spy(system_profile_transformer, "validate_and_transform")
+
+    host.system_profile = updates if partial else original_profile | updates
+    updated_host = mq_create_or_update_host(host)
+
+    assert updated_host.id == created_host.id
+    validate.assert_called_once()
+    expected_values = original_values | updates
+    # The input uses strings in the changed cases to exercise validation and coercion.
+    expected_values["number_of_cpus"] = int(expected_values["number_of_cpus"])
+    assert build_system_profile_from_normalized(db_get_host(created_host.id)) == expected_values
+
+
+@pytest.mark.parametrize(
+    ("system_profile", "absent_profile"),
+    (
+        pytest.param({"number_of_cpus": 8}, "dynamic_system_profile", id="static-only"),
+        pytest.param({"installed_packages": ["test-2.0-1.x86_64"]}, "static_system_profile", id="dynamic-only"),
+    ),
+)
+def test_add_host_partial_update_skips_empty_profile_row(
+    mq_create_or_update_host, db_get_host, system_profile, absent_profile
+):
+    host = minimal_host(insights_id=generate_uuid(), reporter="puptoo")
+    created_host = mq_create_or_update_host(host, identity=USER_IDENTITY)
+    host.system_profile = system_profile
+
+    updated_host = mq_create_or_update_host(host, identity=USER_IDENTITY)
+
+    assert updated_host.id == created_host.id
+    persisted = db_get_host(updated_host.id, org_id=USER_IDENTITY["org_id"])
+    assert build_system_profile_from_normalized(persisted) == system_profile
+    assert getattr(persisted, absent_profile) is None
+
+
+def test_add_host_unchanged_profile_skips_profile_writes(mq_create_or_update_host):
+    host = minimal_host(insights_id=generate_uuid(), system_profile=valid_system_profile(owner_id=OWNER_ID))
+    mq_create_or_update_host(host)
+    # Reload the profiles from the database so the UUID columns hold uuid.UUID values.
+    db.session.expire_all()
+
+    statements: list[str] = []
+
+    def _capture_sql(conn, clauseelement, multiparams, params, execution_options):  # noqa: ARG001
+        statements.append(str(clauseelement).lower())
+
+    sqlalchemy_event.listen(db.engine, "before_execute", _capture_sql)
+    try:
+        mq_create_or_update_host(host)
+    finally:
+        sqlalchemy_event.remove(db.engine, "before_execute", _capture_sql)
+
+    assert any(sql.startswith("update hbi.hosts") for sql in statements)
+    assert not [sql for sql in statements if sql.startswith("update") and "system_profiles_" in sql]
 
 
 @pytest.mark.usefixtures("event_datetime_mock")
