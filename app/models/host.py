@@ -1,6 +1,5 @@
 import uuid
 from contextlib import suppress
-from copy import deepcopy
 from datetime import datetime
 
 from dateutil.parser import isoparse
@@ -58,12 +57,12 @@ def _preserve_rhsm_workload_fields(merged: dict, incoming: dict, existing: dict)
     from *existing* into *merged* when the RHSM reporter did not send them.
     """
     for workload_key, preserved_field in RHSM_PRESERVED_WORKLOAD_FIELDS:
-        if workload_key not in merged:
+        if workload_key not in incoming:
             continue
-        incoming_workload: dict = incoming.get(workload_key, {})
+        incoming_workload: dict = incoming[workload_key]
         existing_workload: dict = existing.get(workload_key, {})
         if preserved_field not in incoming_workload and preserved_field in existing_workload:
-            merged[workload_key][preserved_field] = existing_workload[preserved_field]
+            merged[workload_key] = {**merged[workload_key], preserved_field: existing_workload[preserved_field]}
 
 
 class LimitedHost(db.Model, HostTypeDeriver):
@@ -262,14 +261,11 @@ class LimitedHost(db.Model, HostTypeDeriver):
     def _profile_values(profile: HostStaticSystemProfile | HostDynamicSystemProfile | None) -> dict:
         if profile is None:
             return {}
-        # RHSM workload merging can mutate nested incoming values.
-        return deepcopy(
-            {
-                column.key: value
-                for column in profile.__table__.columns
-                if not column.primary_key and (value := getattr(profile, column.key)) is not None
-            }
-        )
+        return {
+            column.key: value
+            for column in profile.__table__.columns
+            if not column.primary_key and (value := getattr(profile, column.key)) is not None
+        }
 
     def validated_system_profile_values(self) -> tuple[dict, dict]:
         """Return the static and dynamic values validated when this host was constructed."""
