@@ -160,6 +160,7 @@ def find_existing_host(
     from_hosts: list[Host] | None = None,
     nomatch_insights_id: bool = False,
 ) -> Host | None:
+    # Changes to matching rules must also preserve the pending-host lookup in IngressMessageConsumer.
     logger.debug(f"find_existing_host({identity}, {canonical_facts}, {from_hosts})")
     immutable_facts, id_facts = extract_immutable_and_id_facts(canonical_facts)
 

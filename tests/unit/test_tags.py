@@ -299,7 +299,7 @@ def test_with_tags_serialization_deserialize_host_compound(flask_app):
 @patch("app.models.schemas.Host")
 @patch("app.serialization._deserialize_tags")
 @patch("app.serialization._deserialize_facts")
-@patch("app.serialization._deserialize_canonical_facts")
+@patch("app.serialization.normalize_canonical_facts")
 def test_without_tags_serialization_deserialize_host_mocked(
     deserialize_canonical_facts, deserialize_facts, deserialize_tags, host, flask_app
 ):

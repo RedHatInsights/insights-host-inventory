@@ -117,7 +117,7 @@ def deserialize_host(
         invalid_data = {k: e.data.get(k, "<missing>") for k in e.messages.keys()}
         raise ValidationException(str(e.messages) + "; Invalid data: " + str(invalid_data)) from None
 
-    canonical_facts = _deserialize_canonical_facts(validated_data)
+    canonical_facts = normalize_canonical_facts(validated_data)
     facts = _deserialize_facts(validated_data.get("facts"))
     tags = _deserialize_tags(validated_data.get("tags"))
     tags_alt = validated_data.get("tags_alt", [])
@@ -134,7 +134,7 @@ def deserialize_canonical_facts(raw_data, all=False):
     except ValidationError as e:
         raise ValidationException(str(e.messages)) from None
 
-    return _deserialize_canonical_facts(validated_data)
+    return normalize_canonical_facts(validated_data)
 
 
 # Removes any null canonical facts from a serialized host.
@@ -529,10 +529,8 @@ def _recursive_casefold(field_data):
         return field_data
 
 
-def _deserialize_canonical_facts(data):
-    """
-    Deserialize canonical facts: apply case folding and filter falsy values.
-    """
+def normalize_canonical_facts(data: dict[str, Any]) -> dict[str, Any]:
+    """Case-fold nonempty facts for deserialization and ingress batch deduplication."""
     return {field: _recursive_casefold(data[field]) for field in CANONICAL_FACTS_FIELDS if data.get(field)}
 
 
