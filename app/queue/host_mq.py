@@ -45,6 +45,7 @@ from api.cache import get_system_cache_generations
 from api.cache import set_cached_system
 from api.cache_key import make_system_cache_key
 from api.staleness_query import get_staleness_obj
+from app.audit import AuditEvent
 from app.audit import capture_audit_context
 from app.audit import guard_audit_logging
 from app.audit import log_audit_event
@@ -221,6 +222,7 @@ class OperationResult:
         self.committed_at_ns: int | None = None
         self.otel_context: OtelContext | None = None
         self.otel_span = None
+        self.audit_events: list[AuditEvent] = []
 
     def record_ingestion_completion(self, application: str, milestone: str, completed_at_ns: int) -> None:
         """Report committed hosts using the identity captured for this message."""
@@ -1443,7 +1445,9 @@ def sync_event_message(message, session, event_producer):
     return
 
 
-def write_delete_event_message(event_producer: EventProducer, result: OperationResult, initiated_by_frontend: bool):
+def write_delete_event_message(
+    event_producer: EventProducer, result: OperationResult, initiated_by_frontend: bool, *, log_success: bool = True
+):
     event, headers = build_event_and_headers(
         EventType.delete,
         result.row,
@@ -1455,7 +1459,8 @@ def write_delete_event_message(event_producer: EventProducer, result: OperationR
     owner_id = serialize_uuid(result.row.static_system_profile.owner_id) if result.row.static_system_profile else None
     if insights_id and owner_id:
         delete_cached_system_keys(insights_id=insights_id, org_id=result.row.org_id, owner_id=owner_id)
-    result.success_logger()
+    if log_success:
+        result.success_logger()
 
 
 def system_cache_has_multiple_hosts(org_id: str, insights_id: str, owner_id: str) -> bool:
