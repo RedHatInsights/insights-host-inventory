@@ -24,7 +24,6 @@ from app.models import db
 from app.serialization import _serialize_per_reporter_staleness
 from app.staleness_serialization import AttrDict
 from app.staleness_serialization import _get_staleness_timestamps
-from app.staleness_serialization import get_staleness_timestamps
 from app.staleness_serialization import get_sys_default_staleness
 from app.staleness_states import HostStalenessStatesDbFilters
 from lib.host_repository import find_non_culled_hosts
@@ -320,12 +319,11 @@ def test_get_staleness_timestamps_last_check_in_arg_overrides_host_last_check_in
     )
 
     result = _get_staleness_timestamps(host, staleness, last_check_in=override)
-    legacy_result = get_staleness_timestamps(host, staleness, last_check_in=override)
 
+    assert set(result) == {"stale_timestamp", "stale_warning_timestamp", "deletion_timestamp"}
     assert result["stale_timestamp"] == override + timedelta(seconds=10)
     assert result["stale_warning_timestamp"] == override + timedelta(seconds=20)
     assert result["deletion_timestamp"] == override + timedelta(seconds=30)
-    assert legacy_result["culled_timestamp"] == result["deletion_timestamp"]
 
 
 def test_get_staleness_timestamps_raises_when_reference_instant_missing(
