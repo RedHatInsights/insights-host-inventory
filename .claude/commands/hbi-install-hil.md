@@ -24,7 +24,7 @@ Interactive setup that asks the user preferences before configuring the environm
    **Question 3 - Podman services**:
    - "Which Podman services should be started?"
    - Options:
-     - "All services" (description: "Start all services defined in dev.yml (db, kafka, unleash, minio, hbi-web, hbi-mq, etc.)")
+     - "All services" (description: "Start all services defined in dev.yml (db, kafka, unleash, rustfs, hbi-web, hbi-mq, etc.)")
      - "Minimal" (description: "Start only db and kafka containers")
      - "Skip" (description: "Do not start any Podman services")
 
