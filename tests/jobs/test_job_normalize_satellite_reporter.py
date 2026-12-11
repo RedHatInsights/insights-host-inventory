@@ -3,12 +3,16 @@ import logging
 from datetime import UTC
 from datetime import datetime
 from unittest.mock import MagicMock
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
 
+import jobs.normalize_satellite_reporter as job
 from app.models import Host
 from app.models import db
+from jobs.normalize_satellite_reporter import _select_batch_keys
+from jobs.normalize_satellite_reporter import _update_hosts
 from jobs.normalize_satellite_reporter import normalize_satellite_reporter
 from jobs.normalize_satellite_reporter import run
 
@@ -180,3 +184,82 @@ def test_run_rolls_back_and_raises_on_error(flask_app):
         run(_config(), _logger, session, flask_app)
     session.rollback.assert_called()
     session.close.assert_called()
+
+
+@pytest.mark.parametrize("batch_size", [0, -1])
+def test_rejects_non_positive_batch_size(flask_app, batch_size):
+    with flask_app.app.app_context(), pytest.raises(ValueError, match="SCRIPT_CHUNK_SIZE"):
+        normalize_satellite_reporter(db.session, _logger, _config(batch_size=batch_size))
+
+
+def test_concurrent_checkin_between_select_and_update_is_preserved(flask_app, db_create_host):
+    """The merged staleness must come from the current row, not from a stale snapshot."""
+    with flask_app.app.app_context():
+        host = db_create_host()
+        _set_raw(host.id, host.org_id, reporter=OLD, display_name_reporter=OLD, staleness={OLD: EARLIER})
+
+        keys = _select_batch_keys(db.session, ("", job._START_HOST_ID), 10)
+        assert keys == [(host.org_id, str(host.id))]
+
+        # A check-in lands after the keys were selected but before the update.
+        _set_raw(
+            host.id,
+            host.org_id,
+            reporter=OLD,
+            display_name_reporter=OLD,
+            staleness={OLD: LATER, "puptoo": LATER},
+        )
+        assert _update_hosts(db.session, keys) == 1
+        db.session.commit()
+
+        host = _reload(host.id, host.org_id)
+        assert host.per_reporter_staleness == {NEW: LATER, "puptoo": LATER}
+        assert host.reporters == sorted([NEW, "puptoo"])
+
+
+def test_pagination_advances_when_selected_rows_are_not_updated(flask_app, db_create_host):
+    """Rows deleted/fixed concurrently must not end pagination early."""
+    with flask_app.app.app_context():
+        hosts = [db_create_host(extra_data={"org_id": f"sat-skip-{i}"}) for i in range(4)]
+        for h in hosts:
+            _set_raw(h.id, h.org_id, reporter=OLD, display_name_reporter=OLD, staleness={OLD: EARLIER})
+
+        real_update = job._update_hosts
+        calls = []
+
+        def update_first_batch_as_noop(session, keys):
+            calls.append(keys)
+            return 0 if len(calls) == 1 else real_update(session, keys)
+
+        with patch.object(job, "_update_hosts", side_effect=update_first_batch_as_noop):
+            assert job._run_pass(db.session, _logger, 2, 4) == 2
+
+        # The first batch updated nothing, yet the later batch was still reached.
+        assert len(calls) == 2
+        assert {k for batch in calls for k in batch} == {(h.org_id, str(h.id)) for h in hosts}
+
+
+def test_rows_that_match_behind_the_cursor_are_picked_up_by_another_pass(flask_app, db_create_host):
+    with flask_app.app.app_context():
+        early, late = (db_create_host(extra_data={"org_id": org}) for org in ("sat-aaa", "sat-zzz"))
+        for h in (early, late):
+            _set_raw(h.id, h.org_id, reporter=OLD, display_name_reporter=OLD, staleness={OLD: EARLIER})
+
+        real_run_pass = job._run_pass
+        pass_count = 0
+
+        def run_pass_then_reintroduce(*args, **kwargs):
+            nonlocal pass_count
+            pass_count += 1
+            updated = real_run_pass(*args, **kwargs)
+            if pass_count == 1:
+                # Already-processed host is written with the legacy name again.
+                _set_raw(early.id, early.org_id, reporter=OLD, display_name_reporter=OLD, staleness={OLD: LATER})
+            return updated
+
+        with patch.object(job, "_run_pass", side_effect=run_pass_then_reintroduce):
+            assert normalize_satellite_reporter(db.session, _logger, _config()) == 3
+
+        assert pass_count == 2
+        assert _reload(early.id, early.org_id).reporter == NEW
+        assert db.session.execute(text("SELECT COUNT(*) FROM hbi.hosts WHERE reporter = 'Satellite'")).scalar() == 0
