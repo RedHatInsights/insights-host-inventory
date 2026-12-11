@@ -41,6 +41,7 @@ VALID_SECURITY_RULE_STATUSES = ("present", "not_present", "not_evaluated")
 VALID_INSTALLABLE_ADVISORY_TYPES = ("security", "bugfix", "enhancement", "other", "not_evaluated")
 VALID_TEMPLATE_STATUSES = ("present", "not_present")
 VALID_LAST_SCAN_RESULTS = ("present", "not_present", "not_scanned")
+VALID_POLICY_ASSIGNMENTS = ("assigned", "not_assigned")
 
 
 class HostFiltersSchema(MarshmallowSchema):
@@ -95,6 +96,12 @@ class HostFiltersSchema(MarshmallowSchema):
     )
     last_scan_start = fields.Str(required=False)
     last_scan_end = fields.Str(required=False)
+    policy_assignment = fields.List(
+        fields.Str(validate=marshmallow_validate.OneOf(VALID_POLICY_ASSIGNMENTS)),
+        required=False,
+    )
+    compliance_last_scan_start = fields.Str(required=False)
+    compliance_last_scan_end = fields.Str(required=False)
 
 
 class ViewFiltersSchema(MarshmallowSchema):

@@ -324,6 +324,15 @@
           },
           {
             "$ref": "#/components/parameters/lastScanEndParam"
+          },
+          {
+            "$ref": "#/components/parameters/policyAssignmentParam"
+          },
+          {
+            "$ref": "#/components/parameters/complianceLastScanStartParam"
+          },
+          {
+            "$ref": "#/components/parameters/complianceLastScanEndParam"
           }
         ],
         "responses": {
@@ -2929,6 +2938,44 @@
           "format": "date-time"
         },
         "description": "Only show hosts whose Malware last_scan is at or before this time. A host with no last_scan matches neither bound."
+      },
+      "policyAssignmentParam": {
+        "in": "query",
+        "name": "policy_assignment",
+        "required": false,
+        "style": "form",
+        "explode": true,
+        "description": "Filters hosts by Compliance policy assignment. Repeat the parameter for multiple values (policy_assignment=assigned&policy_assignment=not_assigned). Values are OR. assigned matches a Compliance row whose policies list has at least one policy. not_assigned matches a Compliance row whose policies value is an empty list. A host with no Compliance data matches neither value.",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "assigned",
+              "not_assigned"
+            ]
+          }
+        }
+      },
+      "complianceLastScanStartParam": {
+        "in": "query",
+        "name": "compliance_last_scan_start",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "description": "Only show hosts whose Compliance last_scan is at or after this time. A host with no last_scan matches neither bound."
+      },
+      "complianceLastScanEndParam": {
+        "in": "query",
+        "name": "compliance_last_scan_end",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "description": "Only show hosts whose Compliance last_scan is at or before this time. A host with no last_scan matches neither bound."
       },
       "hostViewCombinedFilterParam": {
         "in": "query",
@@ -6575,6 +6622,27 @@
           },
           "last_scan_end": {
             "description": "Only show hosts whose Malware last_scan is at or before this time.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "policy_assignment": {
+            "description": "Filter by Compliance policy assignment. Values are OR. assigned matches a policies list with at least one policy. not_assigned matches a policies value of []. A host with no Compliance data matches neither.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "assigned",
+                "not_assigned"
+              ]
+            }
+          },
+          "compliance_last_scan_start": {
+            "description": "Only show hosts whose Compliance last_scan is at or after this time.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "compliance_last_scan_end": {
+            "description": "Only show hosts whose Compliance last_scan is at or before this time.",
             "type": "string",
             "format": "date-time"
           }

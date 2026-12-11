@@ -47,6 +47,7 @@ _COLLECTION_PARAMS = (
     "security_rule",
     "installable_advisory_type",
     "last_scan_result",
+    "policy_assignment",
 )
 
 
