@@ -27,8 +27,7 @@ COPY logconfig.yaml logconfig.yaml
 COPY manage.py manage.py
 COPY pyproject.toml pyproject.toml
 COPY uv.lock uv.lock
-COPY uv-build-version uv-build-version
-COPY scripts/get_uv_pip_specifier.py scripts/get_uv_pip_specifier.py
+COPY requirements-bootstrap.txt requirements-bootstrap.txt
 COPY pytest.ini pytest.ini
 COPY run_gunicorn.py run_gunicorn.py
 COPY run_command.sh run_command.sh
@@ -41,7 +40,7 @@ ENV PATH="$APP_ROOT/.venv/bin:$PATH"
 # See https://github.com/grpc/grpc/issues/43754
 ENV GRPC_PYTHON_CFLAGS=-march=x86-64-v2
 
-RUN UV_SPEC=$(python3 scripts/get_uv_pip_specifier.py --build-pin) && pip install "uv${UV_SPEC}" && \
+RUN pip install --require-hashes -r requirements-bootstrap.txt && \
     uv sync --frozen
 
 CMD bash -c 'make upgrade_db && make run_inv_mq_service'

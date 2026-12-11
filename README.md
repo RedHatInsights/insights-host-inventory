@@ -399,22 +399,11 @@ For detailed instructions, see [docs/IQE.md](docs/IQE.md) and the
 
 **PR Checks:**
 
-The IQE smoke tests are automatically run as part of the PR check pipeline. When `IQE_INSTALL_LOCAL_PLUGIN=true` (default), the pr_check.sh script:
-1. Builds the PR commit image
-2. Runs unit tests
-3. Deploys to an ephemeral environment
-4. Deploys a CJI (ClowdJobInvocation) pod with `--debug-pod` option
-5. Copies the local IQE plugin from `iqe-host-inventory-plugin/` to the CJI pod
-6. Installs the plugin in editable mode inside the pod
-7. Runs IQE smoke tests (tests marked with `smoke`) with your local changes
-8. Collects test artifacts
-
-This ensures that every PR is tested with the exact IQE test code in the repository, not the version from Nexus. The local IQE plugin deployment is controlled by the `IQE_INSTALL_LOCAL_PLUGIN` environment variable set in `pr_check_common.sh`.
-
-**How it works:**
-- `deploy_ephemeral_env.sh`: Creates the ephemeral namespace and deploys HBI
-- `run_cji_with_local_plugin.sh`: Deploys the CJI pod, copies local plugin, installs it, and runs tests
-- `post_test_results.sh`: Collects and publishes test results
+Konflux runs the IQE tests on every PR as integration tests, using the
+[bonfire-tekton](https://github.com/RH-HostInventory/bonfire-tekton/tree/local_plugin) pipeline.
+Each scenario deploys the PR image to an ephemeral environment and runs the IQE plugin from
+`iqe-host-inventory-plugin/` instead of the version from Nexus, so every PR is tested with the IQE code in
+the same commit. The scenarios cover RBAC v1 and RBAC v2.
 
 ## Parallel development with worktrees
 
@@ -649,20 +638,13 @@ This section describes the process of getting a code change from a pull request 
 ### 1. Pull request
 
 It all starts with a [pull request](https://github.com/RedHatInsights/insights-host-inventory/pulls).
-When a new pull request is opened, some jobs are run automatically.
-These jobs are defined in
-app-interface [here](https://gitlab.cee.redhat.com/service/app-interface/-/blob/master/data/services/insights/host-inventory/build.yml).
+When a new pull request is opened, these checks run automatically:
 
-* [host-inventory pr-checker](https://ci.ext.devshift.net/job/RedHatInsights-insights-host-inventory-pr-check) runs the
-  following:
-    * [database migrations](#database-migrations)
-    * [code style checks](#contributing)
-    * unit tests
-    * smoke (the most important) IQE tests
-* `ci.ext.devshift.net PR build - All tests` runs _all_ the IQE tests (with disabled RBAC) on the PR's code.
-* `ci.ext.devshift.net PR build - RBAC tests` runs RBAC integration IQE tests on the PR's code.
-* [host-inventory build-master](https://ci.ext.devshift.net/job/RedHatInsights-insights-host-inventory-gh-build-master/)
-  builds the container image, and pushes it to Quay, where it is scanned for vulnerabilities.
+* The [Checks workflow](.github/workflows/checks.yaml) in GitHub Actions runs the [code style checks](#contributing)
+  and the unit tests.
+* Konflux builds the container image with
+  [the pull request pipeline](.tekton/insights-host-inventory-pull-request.yaml) and runs the IQE integration
+  tests against it, as described in [IQE Integration Tests](#iqe-integration-tests).
 
 Should any of these fail this is indicated directly on the pull request.
 
@@ -672,8 +654,9 @@ team.
 
 ### 2. Latest image and Stage deployment
 
-When a pull request is merged to master, a new container image is built and tagged
-as [insights-inventory:latest](https://quay.io/repository/cloudservices/insights-inventory?tab=tags).
+When a pull request is merged to master, Konflux builds a new container image and releases it to
+[quay.io/redhat-services-prod/insights-management-tenant/insights-host-inventory/insights-host-inventory](https://quay.io/repository/redhat-services-prod/insights-management-tenant/insights-host-inventory/insights-host-inventory?tab=tags),
+tagged as `latest` and with the commit SHA.
 This image is then automatically deployed to
 the [Stage environment](https://console-openshift-console.apps.crcs02ue1.urby.p1.openshiftapps.com/k8s/cluster/projects/host-inventory-stage).
 

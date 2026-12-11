@@ -31,7 +31,7 @@ This guide covers debugging Host Based Inventory code that runs locally while co
    bonfire deploy host-inventory \
        --set-parameter host-inventory/CONSUMER_MQ_BROKER=rbac-kafka-kafka-bootstrap:9092 \
        --ref-env insights-stage \
-       --set-image-tag quay.io/cloudservices/insights-inventory=latest \
+       --set-image-tag quay.io/redhat-services-prod/insights-management-tenant/insights-host-inventory/insights-host-inventory=latest \
        --set-image-tag quay.io/cloudservices/rbac=latest \
        --set-parameter host-inventory/BYPASS_RBAC=false \
        -p rbac/V2_APIS_ENABLED=True \
