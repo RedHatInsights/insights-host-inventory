@@ -44,6 +44,9 @@ SUSPEND_JOB = os.environ.get("SUSPEND_JOB", "true").lower() == "true"
 OLD_REPORTER = "Satellite"
 NEW_REPORTER = "satellite"
 
+# Re-scan the table up to this many times to pick up rows modified behind the cursor.
+MAX_PASSES = 3
+
 # Smallest possible (org_id, id) key; used to start the keyset pagination.
 _START_ORG_ID = ""
 _START_HOST_ID = "00000000-0000-0000-0000-000000000000"
@@ -63,16 +66,38 @@ def _count_affected_rows(session: Session) -> int:
     return session.execute(text(count_sql), {"old": OLD_REPORTER}).scalar() or 0
 
 
-def _update_batch(session: Session, last_key: tuple[str, str], batch_size: int) -> list[tuple[str, str]]:
+def _select_batch_keys(session: Session, last_key: tuple[str, str], batch_size: int) -> list[tuple[str, str]]:
     """
-    Normalize one batch of hosts whose (org_id, id) is greater than ``last_key``.
+    Return the next batch of (org_id, id) keys, greater than ``last_key``, that need normalizing.
 
-    Returns the (org_id, id) keys of the rows updated, so the caller can advance the cursor.
+    This is a plain read; the caller advances the cursor from the keys returned here (not from the
+    rows later updated), so rows that were deleted or fixed concurrently cannot stall or end pagination.
     """
-    # The merged per_reporter_staleness is computed once in the CTE and reused for the derived
-    # `reporters` array. When both spellings exist, the entry with the latest timestamp wins.
+    select_sql = f"""
+        SELECT org_id, id
+        FROM {INVENTORY_SCHEMA}.hosts
+        WHERE (org_id, id) > (:last_org_id, CAST(:last_id AS uuid))
+            AND {_NEEDS_UPDATE}
+        ORDER BY org_id, id
+        LIMIT :batch_size
+    """
+    result = session.execute(
+        text(select_sql),
+        {"old": OLD_REPORTER, "last_org_id": last_key[0], "last_id": last_key[1], "batch_size": batch_size},
+    )
+    return [(row.org_id, str(row.id)) for row in result]
+
+
+def _update_hosts(session: Session, keys: list[tuple[str, str]]) -> int:
+    """
+    Normalize the given hosts and return how many rows were updated.
+
+    The rows are locked with FOR UPDATE and the merged per_reporter_staleness is computed from the
+    locked (current) row version, so a concurrent check-in cannot be overwritten with a stale copy.
+    When both spellings exist in per_reporter_staleness, the entry with the latest timestamp wins.
+    """
     update_sql = f"""
-        WITH batch AS (
+        WITH locked AS (
             SELECT
                 org_id,
                 id,
@@ -91,10 +116,11 @@ def _update_batch(session: Session, last_key: tuple[str, str], batch_size: int) 
                     ELSE per_reporter_staleness
                 END AS merged_staleness
             FROM {INVENTORY_SCHEMA}.hosts
-            WHERE (org_id, id) > (:last_org_id, CAST(:last_id AS uuid))
+            WHERE (org_id, id) IN (
+                SELECT * FROM unnest(CAST(:org_ids AS text[]), CAST(:host_ids AS uuid[]))
+            )
                 AND {_NEEDS_UPDATE}
-            ORDER BY org_id, id
-            LIMIT :batch_size
+            FOR UPDATE
         )
         UPDATE {INVENTORY_SCHEMA}.hosts h
         SET
@@ -102,27 +128,50 @@ def _update_batch(session: Session, last_key: tuple[str, str], batch_size: int) 
             display_name_reporter = CASE
                 WHEN h.display_name_reporter = :old THEN :new ELSE h.display_name_reporter
             END,
-            per_reporter_staleness = b.merged_staleness,
-            reporters = ARRAY(SELECT jsonb_object_keys(b.merged_staleness) ORDER BY 1)
-        FROM batch b
-        WHERE h.org_id = b.org_id AND h.id = b.id
-        RETURNING h.org_id, h.id
+            per_reporter_staleness = l.merged_staleness,
+            reporters = ARRAY(SELECT jsonb_object_keys(l.merged_staleness) ORDER BY 1)
+        FROM locked l
+        WHERE h.org_id = l.org_id AND h.id = l.id
     """
     result = session.execute(
         text(update_sql),
         {
             "old": OLD_REPORTER,
             "new": NEW_REPORTER,
-            "last_org_id": last_key[0],
-            "last_id": last_key[1],
-            "batch_size": batch_size,
+            "org_ids": [org_id for org_id, _ in keys],
+            "host_ids": [host_id for _, host_id in keys],
         },
     )
-    return [(row.org_id, str(row.id)) for row in result]
+    return result.rowcount
+
+
+def _run_pass(session: Session, logger: Logger, batch_size: int, total_to_update: int) -> int:
+    """Walk the whole table once in primary-key order, normalizing every matching host."""
+    pass_updated = 0
+    batch_num = 0
+    last_key = (_START_ORG_ID, _START_HOST_ID)
+
+    while True:
+        batch_num += 1
+        with session_guard(session, close=False):
+            keys = _select_batch_keys(session, last_key, batch_size)
+            if not keys:
+                logger.info("No more hosts to update in this pass")
+                return pass_updated
+            updated = _update_hosts(session, keys)
+
+        pass_updated += updated
+        last_key = max(keys)
+        logger.info(
+            f"Batch {batch_num} complete: updated {updated}/{len(keys)} selected hosts "
+            f"({pass_updated}/{total_to_update} total this pass)"
+        )
 
 
 def normalize_satellite_reporter(session: Session, logger: Logger, config: Config, dry_run: bool = False) -> int:
     batch_size = config.script_chunk_size
+    if batch_size < 1:
+        raise ValueError(f"SCRIPT_CHUNK_SIZE must be a positive integer, got {batch_size}")
 
     logger.info(f"Batch size: {batch_size}")
     logger.info(f"Dry run mode: {dry_run}")
@@ -135,24 +184,20 @@ def normalize_satellite_reporter(session: Session, logger: Logger, config: Confi
         return 0
 
     total_updated = 0
-    batch_num = 0
-    last_key = (_START_ORG_ID, _START_HOST_ID)
-
-    while True:
-        batch_num += 1
-        with session_guard(session, close=False):
-            updated_keys = _update_batch(session, last_key, batch_size)
-
-        if not updated_keys:
-            logger.info("No more hosts to update")
+    remaining = total_to_update
+    for pass_num in range(1, MAX_PASSES + 1):
+        if remaining == 0:
             break
+        logger.info(f"Starting pass {pass_num}/{MAX_PASSES}")
+        total_updated += _run_pass(session, logger, batch_size, remaining)
+        # Rows written concurrently can start matching behind the cursor; verify before finishing.
+        remaining = _count_affected_rows(session)
+        session.rollback()  # end the read-only transaction opened by the count
+        if remaining:
+            logger.warning(f"{remaining} hosts still match after pass {pass_num}")
 
-        total_updated += len(updated_keys)
-        last_key = max(updated_keys)
-        logger.info(
-            f"Batch {batch_num} complete: updated {len(updated_keys)} hosts ({total_updated}/{total_to_update} total)"
-        )
-
+    if remaining:
+        logger.warning(f"{remaining} hosts still have reporter '{OLD_REPORTER}' after {MAX_PASSES} passes")
     logger.info(f"Reporter normalization complete: updated {total_updated} hosts")
     return total_updated
 
