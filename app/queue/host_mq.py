@@ -53,6 +53,7 @@ from app.auth.identity import IdentityType
 from app.auth.identity import create_mock_identity_with_org_id
 from app.common import inventory_config
 from app.config import DEFAULT_INSIGHTS_ID
+from app.config import ID_FACTS
 from app.exceptions import InventoryException
 from app.exceptions import OutboxSaveException
 from app.exceptions import ValidationException
@@ -69,6 +70,7 @@ from app.instrumentation import log_update_system_profile_success
 from app.logging import get_logger
 from app.logging import threadctx
 from app.models import Host
+from app.models import HostGroupAssoc
 from app.models import LimitedHostSchema
 from app.models import db
 from app.models import host_app_data
@@ -90,6 +92,7 @@ from app.queue.mq_common import decode_kafka_headers
 from app.queue.notifications import NotificationType
 from app.queue.notifications import send_notification
 from app.serialization import deserialize_host
+from app.serialization import normalize_canonical_facts
 from app.serialization import remove_null_canonical_facts
 from app.serialization import serialize_host
 from app.serialization import serialize_uuid
@@ -303,7 +306,7 @@ class HBIMessageConsumerBase:
         raise NotImplementedError("Not implemented in the HBIMessageConsumerBase class")
 
     def handle_message(
-        self, message: str | bytes, headers: list[tuple[str, bytes]] | None = None
+        self, message: str | bytes | dict[str, Any], headers: list[tuple[str, bytes]] | None = None
     ) -> OperationResult | None:
         """
         Process a message from Kafka.
@@ -415,16 +418,21 @@ class HBIMessageConsumerBase:
         per-message spans are parented under the upstream trace (e.g. ingress).
         Flushes the message's writes under its span, unless a subclass defers them.
         """
+        decoded_message = self._prepare_batch_message(msg)
         if OTEL_MQ_ENABLED:
             self._producer_ctx = self._extract_producer_context(msg)
 
-        token, result = self._process_message_core(msg)
+        token, result = self._process_message_core(msg, decoded_message=decoded_message)
         try:
             self._flush_message(result)
         finally:
             if token:
                 otel_context_api.detach(token)
             self._producer_ctx = None
+
+    def _prepare_batch_message(self, msg: Message) -> dict[str, Any] | None:  # noqa: ARG002
+        """Return a payload decoded before the message span, if needed by this consumer."""
+        return None
 
     def _flush_message(self, result: OperationResult | None) -> None:  # noqa: ARG002
         """Flush one message's writes. Subclasses may defer some of them to _flush_deferred_writes()."""
@@ -478,7 +486,9 @@ class HBIMessageConsumerBase:
         token = otel_context_api.attach(ctx)
         return span, token
 
-    def _process_message_core(self, msg: Message) -> tuple[object | None, OperationResult | None]:
+    def _process_message_core(
+        self, msg: Message, *, decoded_message: dict[str, Any] | None = None
+    ) -> tuple[object | None, OperationResult | None]:
         """Unified message processing with deferred span lifecycle.
 
         The span is started here but NOT ended — it stays open through flush/commit
@@ -492,7 +502,8 @@ class HBIMessageConsumerBase:
         span, token = self._start_deferred_message_span(msg)
         start_ns = None if span else time.time_ns()
         try:
-            result = self.handle_message(msg.value(), headers=msg.headers())
+            payload = decoded_message if decoded_message is not None else msg.value()
+            result = self.handle_message(payload, headers=msg.headers())
             self._enrich_span_from_threadctx(span)
             if isinstance(result, OperationResult):
                 result.request_id = getattr(threadctx, "request_id", None)
@@ -741,7 +752,7 @@ class WorkspaceMessageConsumer(HBIMessageConsumerBase):
     @metrics.ingress_message_handler_time.time()
     @override
     def handle_message(
-        self, message: str | bytes, headers: list[tuple[str, bytes]] | None = None
+        self, message: str | bytes | dict[str, Any], headers: list[tuple[str, bytes]] | None = None
     ) -> OperationResult | None:
         payload_schema = parse_operation_message(message, DebeziumEnvelopeSchema)
         validated_operation_msg = parse_operation_message(payload_schema["payload"], WorkspaceOperationSchema)
@@ -915,13 +926,8 @@ class _PendingHostCreates:
 
 
 class IngressMessageConsumer(HostMessageConsumer):
-    _LOOKUP_FACTS = ("provider_id", "subscription_manager_id", "insights_id")
-
     # None when batching is off (single-message batches and retries).
     _pending_creates: _PendingHostCreates | None = None
-    # The current message, decoded early to compare it with pending creates.
-    # handle_message() reuses it so the message isn't decoded twice.
-    _decoded_message: dict[str, Any] | None = None
 
     @override
     def _run_batch(self, valid_messages: list) -> None:
@@ -933,30 +939,18 @@ class IngressMessageConsumer(HostMessageConsumer):
             self._pending_creates = None
 
     @override
-    def _process_single_message_in_batch(self, msg: Message) -> None:
-        try:
-            pending = self._pending_creates
-            if pending is not None and pending.count:
-                self._decoded_message = self._decode_message(msg)
-                keys = self._message_lookup_keys(self._decoded_message)
-                if keys is None or keys & pending.keys:
-                    # Dedup could match a pending create. Insert the pending creates now,
-                    # between messages, so the database lookup sees them even when the
-                    # in-memory match misses, and so a failed INSERT fails the batch
-                    # rather than this message.
-                    self._flush_deferred_writes()
-            super()._process_single_message_in_batch(msg)
-        finally:
-            # Clear it even when the flush fails. Otherwise the retried batch would
-            # handle its first message with this message's payload.
-            self._decoded_message = None
+    def _prepare_batch_message(self, msg: Message) -> dict[str, Any] | None:
+        pending = self._pending_creates
+        if pending is None or not pending.count:
+            return None
 
-    @override
-    def handle_message(
-        self, message: str | bytes | dict[str, Any], headers: list[tuple[str, bytes]] | None = None
-    ) -> OperationResult:
-        decoded, self._decoded_message = self._decoded_message, None
-        return super().handle_message(decoded if decoded is not None else message, headers=headers)
+        decoded = self._decode_message(msg)
+        keys = self._message_lookup_keys(decoded)
+        if keys is None or keys & pending.keys:
+            # Insert pending creates between messages so dedup can query them
+            # and a failed INSERT is attributed to the batch.
+            self._flush_deferred_writes()
+        return decoded
 
     @staticmethod
     def _decode_message(msg: Message) -> dict[str, Any] | None:
@@ -969,21 +963,20 @@ class IngressMessageConsumer(HostMessageConsumer):
     @classmethod
     def _message_lookup_keys(cls, decoded: dict[str, Any] | None) -> set[tuple[str, str, str]] | None:
         """Return an incoming message's dedup keys, or None when they can't be read."""
-        host_data = decoded.get("data") if decoded else None
-        if not isinstance(host_data, dict):
+        if decoded is None:
             return None
         try:
-            # Normalize like deserialize_host(): sanitize, then case-fold canonical facts.
-            org_id, *facts = _sanitize_json_object_for_postgres(
-                [host_data.get(field) for field in ("org_id", *cls._LOOKUP_FACTS)]
-            )
-        except UnicodeEncodeError:
-            return None
-        if not isinstance(org_id, str) or any(value and not isinstance(value, str) for value in facts):
-            return None
-        provider_id, subscription_manager_id, insights_id = (value.casefold() if value else None for value in facts)
-        try:
-            return cls._lookup_keys(org_id, provider_id, subscription_manager_id, insights_id)
+            host_data = _sanitize_json_keys_for_postgres(decoded).get("data")
+            if not isinstance(host_data, dict):
+                return None
+            # Normalize field names and dedup values without traversing the system profile.
+            fields = _sanitize_json_keys_for_postgres(host_data)
+            org_id = fields.get("org_id")
+            facts = {fact: fields[fact] for fact in ID_FACTS if fields.get(fact)}
+            if not isinstance(org_id, str) or any(not isinstance(value, str) for value in facts.values()):
+                return None
+            sanitized = _sanitize_json_object_for_postgres(facts)
+            return cls._lookup_keys(_sanitize_json_object_for_postgres(org_id), normalize_canonical_facts(sanitized))
         except ValueError:
             return None
 
@@ -991,22 +984,19 @@ class IngressMessageConsumer(HostMessageConsumer):
     def _host_lookup_keys(cls, host: Host) -> set[tuple[str, str, str]]:
         # A pending host has no insights_id until its INSERT applies the default,
         # and dedup can match that stored default.
-        return cls._lookup_keys(
-            host.org_id, host.provider_id, host.subscription_manager_id, host.insights_id or DEFAULT_INSIGHTS_ID
-        )
+        facts = {fact: getattr(host, fact) for fact in ID_FACTS}
+        facts["insights_id"] = host.insights_id or DEFAULT_INSIGHTS_ID
+        return cls._lookup_keys(host.org_id, facts)
 
     @staticmethod
-    def _lookup_keys(
-        org_id: str, provider_id: str | None, subscription_manager_id: str | None, insights_id: Any
-    ) -> set[tuple[str, str, str]]:
+    def _lookup_keys(org_id: str, facts: dict[str, Any]) -> set[tuple[str, str, str]]:
         """Return the facts dedup can match on, normalized the way PostgreSQL compares them."""
         keys = set()
-        if provider_id:
-            keys.add((org_id, "provider_id", provider_id))
-        if subscription_manager_id:
-            keys.add((org_id, "subscription_manager_id", subscription_manager_id))
-        if insights_id:
-            keys.add((org_id, "insights_id", UUID(str(insights_id)).hex))
+        for fact in ID_FACTS:
+            if not (value := facts.get(fact)):
+                continue
+            normalized = UUID(str(value)).hex if fact == "insights_id" else str(value)
+            keys.add((org_id, fact, normalized))
         return keys
 
     @override
@@ -1027,10 +1017,22 @@ class IngressMessageConsumer(HostMessageConsumer):
     @override
     def _flush_message(self, result: OperationResult | None) -> None:
         pending = self._pending_creates
-        if pending is not None and isinstance(result, OperationResult) and result.event_type is EventType.created:
-            # Hold the new rows outside the session, so a flush in a later message's
+        if (
+            pending is not None
+            and isinstance(result, OperationResult)
+            and result.event_type is EventType.created
+            and isinstance(result.row, Host)
+        ):
+            # Hold the new host's rows outside the session, so a flush in a later message's
             # handler (e.g. creating an ungrouped workspace) can't write them.
-            new_rows = list(db.session.new)
+            host = result.row
+            host_rows = (host, host.static_system_profile, host.dynamic_system_profile)
+            new_rows = [
+                row
+                for row in db.session.new
+                if row in host_rows
+                or (isinstance(row, HostGroupAssoc) and row.host_id == host.id and row.org_id == host.org_id)
+            ]
             for row in new_rows:
                 if row in db.session:  # Expunging a host also expunges its system profiles
                     db.session.expunge(row)
@@ -1208,7 +1210,9 @@ class HostAppMessageConsumer(HBIMessageConsumerBase):
 
     @metrics.host_app_message_handler_time.time()
     @override
-    def handle_message(self, message: str | bytes, headers: list[tuple[str, bytes]] | None = None) -> OperationResult:
+    def handle_message(
+        self, message: str | bytes | dict[str, Any], headers: list[tuple[str, bytes]] | None = None
+    ) -> OperationResult:
         application_str, request_id = self._extract_headers(headers)
 
         if not application_str:
@@ -1514,6 +1518,10 @@ def _sanitize_json_object_for_postgres(json_object):
         return [_sanitize_json_object_for_postgres(item) for item in json_object]
     else:
         return json_object
+
+
+def _sanitize_json_keys_for_postgres(data: dict[str, Any]) -> dict[str, Any]:
+    return {_sanitize_json_object_for_postgres(key): value for key, value in data.items()}
 
 
 def _inc_parsing_failure(parsing_failure_metric, reason, application=None):

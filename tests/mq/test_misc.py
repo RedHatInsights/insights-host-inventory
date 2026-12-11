@@ -23,6 +23,7 @@ from app.config import DEFAULT_INSIGHTS_ID
 from app.environment import RuntimeEnvironment
 from app.exceptions import ValidationException
 from app.logging import threadctx
+from app.models import Group
 from app.models import Host
 from app.models import db
 from app.queue import host_mq
@@ -36,6 +37,7 @@ from app.queue.host_mq import _sanitize_json_object_for_postgres
 from app.queue.host_mq import cache_ingested_system
 from app.queue.host_mq import write_add_update_event_message
 from app.queue.host_mq import write_delete_event_message
+from app.serialization import deserialize_host
 from inv_mq_service import build_topic_to_consumer_map
 from tests.helpers.api_utils import build_hosts_url
 from tests.helpers.api_utils import build_system_profile_url
@@ -764,6 +766,28 @@ def test_batch_mq_new_hosts_wait_across_updates(
     }
 
 
+def test_batch_mq_flushes_unrelated_new_rows_before_next_message(mocker: MockerFixture, flask_app: FlaskApp):
+    hosts = [minimal_host().data(), minimal_host().data()]
+    group = Group(org_id=hosts[0]["org_id"], name=generate_random_string())
+    consumer = _make_batch_consumer(mocker, flask_app, hosts, mocker.Mock())
+    handle_message = consumer.handle_message
+    group_counts = []
+
+    def handle_and_add_group(message, headers=None):
+        group_counts.append(Group.query.filter_by(org_id=group.org_id, name=group.name).count())
+        result = handle_message(message, headers=headers)
+        if len(group_counts) == 1:
+            db.session.add(group)
+        return result
+
+    mocker.patch.object(consumer, "handle_message", side_effect=handle_and_add_group)
+    with _capture_host_inserts(flask_app) as inserts:
+        consumer._process_batch()
+
+    assert group_counts == [0, 1]
+    assert len(inserts) == 1
+
+
 def test_batch_mq_undecodable_message_inserts_pending_hosts_first(
     mocker: MockerFixture,
     flask_app: FlaskApp,
@@ -785,12 +809,35 @@ def test_batch_mq_undecodable_message_inserts_pending_hosts_first(
         assert len(db_get_hosts_by_subman_id(host["subscription_manager_id"])) == 1
 
 
-@pytest.mark.parametrize("insights_id_format", ["moved-dashes", "braces"])
+def test_batch_mq_lookup_keys_match_deserialized_host():
+    host_data = minimal_host(
+        insights_id=f"{{{generate_uuid().upper()}}}",
+        subscription_manager_id=generate_uuid().upper(),
+        provider_type="aws",
+        provider_id="INSTANCE\x00-123",
+    ).data()
+    host_data["insights_i\x00d"] = host_data.pop("insights_id")
+    message = wrap_message(host_data)
+    host = deserialize_host(host_mq.parse_operation_message(message, host_mq.HostOperationSchema)["data"])
+
+    assert isinstance(host, Host)
+    assert IngressMessageConsumer._message_lookup_keys(message) == IngressMessageConsumer._host_lookup_keys(host)
+
+
+@pytest.mark.parametrize(
+    ("insights_id_format", "insights_id_field"),
+    [
+        pytest.param("moved-dashes", "insights_id", id="moved-dashes"),
+        pytest.param("braces", "insights_id", id="braces"),
+        pytest.param("braces", "insights_i\x00d", id="sanitized-field-name"),
+    ],
+)
 def test_batch_mq_dedup_matches_differently_formatted_insights_id(
     mocker: MockerFixture,
     flask_app: FlaskApp,
     db_get_host_by_insights_id: Callable[[str], Host],
     insights_id_format: str,
+    insights_id_field: str,
 ):
     """The database matches UUIDs regardless of how they are written. Dedup within a batch must do
     the same while the first host's INSERT is still waiting for the batched flush.
@@ -802,10 +849,10 @@ def test_batch_mq_dedup_matches_differently_formatted_insights_id(
         "braces": f"{{{insights_id}}}",
     }[insights_id_format]
     fqdn = generate_random_string()
-    hosts = [
-        minimal_host(insights_id=first_insights_id).data(),
-        minimal_host(insights_id=insights_id, fqdn=fqdn).data(),
-    ]
+    first = minimal_host(insights_id=first_insights_id).data()
+    second = minimal_host(insights_id=insights_id, fqdn=fqdn).data()
+    second[insights_id_field] = second.pop("insights_id")
+    hosts = [first, second]
     consumer = _make_batch_consumer(mocker, flask_app, hosts, mocker.Mock())
 
     consumer.event_loop(mocker.Mock(side_effect=(False, True)))
