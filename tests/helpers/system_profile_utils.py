@@ -444,9 +444,9 @@ INVALID_SYSTEM_PROFILES: tuple[dict, ...] = (
     {
         "bootc_status": {  # bad image, too long string
             "booted": {
-                "image": "x" * 129,
+                "image": "x" * 521,
                 "image_digest": "sha256:806d77394f96e47cf99b1233561ce970c94521244a2d8f2affa12c3261961223",
-                "cached_image": "x" * 129,
+                "cached_image": "x" * 521,
                 "cached_image_digest": "sha256:654275229d342b2836dcb8e5b851bbb1461b664a9fb9b8c934011e1abf15d778",
             },
             "rollback": {
@@ -466,6 +466,8 @@ INVALID_SYSTEM_PROFILES: tuple[dict, ...] = (
     {"bootc_status": {"booted": {"image_digest": "sha384:" + "a" * 64}}},
     {"bootc_status": {"staged": {"cached_image_digest": "sha512:" + "a" * 127}}},
     {"bootc_status": {"rollback": {"image_digest": "sha512:" + "z" * 128}}},
+    {"bootc_status": {"staged": {"cached_image": "x" * 521}}},
+    {"bootc_status": {"rollback": {"image": "x" * 521}}},
     {
         "system_purpose": {
             "usage": "foo",
@@ -1140,6 +1142,21 @@ VALID_SYSTEM_PROFILES: tuple[dict, ...] = (
             "booted": {"image_digest": "sha384:" + "a" * 96, "cached_image_digest": "sha512:" + "b" * 128},
             "rollback": {"image_digest": "sha512:" + "c" * 128, "cached_image_digest": "sha384:" + "d" * 96},
             "staged": {"image_digest": "sha384:" + "e" * 96, "cached_image_digest": "sha512:" + "f" * 128},
+        }
+    },
+    {
+        "bootc_status": {
+            "booted": {
+                "image": "quay.io/centos-bootc/centos-bootc@sha384:" + "a" * 96,
+                "image_digest": "sha384:" + "a" * 96,
+                "cached_image": "quay.io/centos-bootc/centos-bootc@sha512:" + "b" * 128,
+                "cached_image_digest": "sha512:" + "b" * 128,
+            },
+            "rollback": {
+                "image": "quay.io/centos-bootc/centos-bootc@sha512:" + "c" * 128,
+                "image_digest": "sha512:" + "c" * 128,
+            },
+            "staged": {"image": "x" * 520, "cached_image": "x" * 520},
         }
     },
     {"system_purpose": {"usage": "Production", "role": "Red Hat Enterprise Linux Server", "sla": "Premium"}},
