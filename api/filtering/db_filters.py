@@ -38,6 +38,7 @@ from app.models import HostGroupAssoc
 from app.models import db
 from app.models.constants import WORKLOADS_FIELDS
 from app.models.constants import SystemType
+from app.models.host_app_data import HostAppDataCompliance
 from app.models.host_app_data import HostAppDataMalware
 from app.models.host_app_data import HostAppDataPatch
 from app.models.host_app_data import HostAppDataVulnerability
@@ -761,6 +762,55 @@ def _malware_filter(
     return filters, HostAppDataMalware
 
 
+def _compliance_filter(
+    policy_assignment: list[str] | None,
+    compliance_last_scan_start: str | None,
+    compliance_last_scan_end: str | None,
+) -> tuple[list, type]:
+    """Build filters for Compliance policy assignment and last_scan time bounds.
+
+    Assignment values are OR. The time bounds are AND with the assignment when both are set.
+    Compliance publishes policies as a list: assigned is at least one item, not_assigned is exactly [].
+    A host with no compliance row matches neither. A null last_scan matches neither time bound.
+
+    Returns:
+        (list of SQLAlchemy filter expressions, HostAppDataCompliance model class)
+    """
+    filters = []
+
+    if policy_assignment:
+        assignment_conditions = []
+        for assignment in policy_assignment:
+            if assignment == "assigned":
+                assignment_conditions.append(HostAppDataCompliance.policies_count > 0)
+            elif assignment == "not_assigned":
+                # Match an empty list. policies_count is also 0 when the column is unset,
+                # so an unset value must not count as not_assigned.
+                assignment_conditions.append(
+                    and_(
+                        HostAppDataCompliance.policies.isnot(None),
+                        func.jsonb_array_length(HostAppDataCompliance.policies) == 0,
+                    )
+                )
+        if assignment_conditions:
+            filters.append(or_(*assignment_conditions))
+
+    start = parser.isoparse(compliance_last_scan_start) if compliance_last_scan_start else None
+    end = parser.isoparse(compliance_last_scan_end) if compliance_last_scan_end else None
+    if start and end and start > end:
+        raise ValueError("compliance_last_scan_start cannot be after compliance_last_scan_end.")
+
+    scan_bounds = []
+    if start and start.year > 1970:
+        scan_bounds.append(HostAppDataCompliance.last_scan >= start)
+    if end and end.year > 1970:
+        scan_bounds.append(HostAppDataCompliance.last_scan <= end)
+    if scan_bounds:
+        filters.append(and_(*scan_bounds))
+
+    return filters, HostAppDataCompliance
+
+
 def query_filters(
     filters: HostFilters | None = None,
     *,
@@ -802,6 +852,9 @@ def query_filters(
     last_scan_result = filters.last_scan_result
     last_scan_start = filters.last_scan_start
     last_scan_end = filters.last_scan_end
+    policy_assignment = filters.policy_assignment
+    compliance_last_scan_start = filters.compliance_last_scan_start
+    compliance_last_scan_end = filters.compliance_last_scan_end
 
     num_ids = sum(bool(id_param) for id_param in [fqdn, display_name, hostname_or_id, insights_id])
     if num_ids > 1:
@@ -868,6 +921,13 @@ def query_filters(
         malware_filters, malware_model = _malware_filter(last_scan_result, last_scan_start, last_scan_end)
         filter_expressions += malware_filters
         app_data_models_to_join.add(malware_model)
+
+    if policy_assignment or compliance_last_scan_start or compliance_last_scan_end:
+        compliance_filters, compliance_model = _compliance_filter(
+            policy_assignment, compliance_last_scan_start, compliance_last_scan_end
+        )
+        filter_expressions += compliance_filters
+        app_data_models_to_join.add(compliance_model)
 
     filter_expressions = [and_(Host.org_id == identity.org_id, *filter_expressions)]
 

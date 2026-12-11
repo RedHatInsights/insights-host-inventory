@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from functools import cache
 
+from marshmallow import ValidationError
+
 from api.filtering.app_data_sorting import get_app_sort_field_map
 from api.filtering.db_filters import validate_filter_structure
 from app.exceptions import ValidationException
@@ -123,6 +125,8 @@ _DATE_FIELDS = (
     "updated_end",
     "last_scan_start",
     "last_scan_end",
+    "compliance_last_scan_start",
+    "compliance_last_scan_end",
 )
 
 
@@ -135,7 +139,24 @@ def _validate_host_filters(host_filters: dict) -> None:
     _validate_date_range(host_filters, "last_check_in_start", "last_check_in_end")
     _validate_date_range(host_filters, "updated_start", "updated_end")
     _validate_date_range(host_filters, "last_scan_start", "last_scan_end")
+    _validate_date_range(host_filters, "compliance_last_scan_start", "compliance_last_scan_end")
+    _validate_policy_assignment(host_filters)
     _validate_workspace_filters(host_filters)
+
+
+def _validate_policy_assignment(host_filters: dict) -> None:
+    """Reject policy_assignment values the saved-view schema would reject.
+
+    Inline export configurations are not schema-loaded. An unrecognized value
+    would otherwise be skipped while building the query, and the export would
+    include hosts the caller asked to leave out.
+    """
+    if "policy_assignment" not in host_filters:
+        return
+    try:
+        HostFiltersSchema().load({"policy_assignment": host_filters["policy_assignment"]})
+    except ValidationError as err:
+        raise ValidationException(f"Invalid 'policy_assignment': {err.messages['policy_assignment']}") from err
 
 
 def _validate_workspace_filters(host_filters: dict) -> None:

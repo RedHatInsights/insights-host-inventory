@@ -56,6 +56,7 @@ _DEDICATED_HOST_FILTER_APPS = {
     "vulnerability": ("cve_severity", "known_exploit", "security_rule"),
     "patch": ("installable_advisory_type", "template"),
     "malware": ("last_scan_result", "last_scan_start", "last_scan_end"),
+    "compliance": ("policy_assignment", "compliance_last_scan_start", "compliance_last_scan_end"),
 }
 
 
