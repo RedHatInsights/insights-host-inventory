@@ -193,13 +193,13 @@ arches:
     name: mpdecimal
     evr: 2.5.1-3.el9
     sourcerpm: mpdecimal-2.5.1-3.el9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/Packages/o/openssl-devel-3.5.9-1.el9_9.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/Packages/o/openssl-devel-3.5.10-1.el9_9.x86_64.rpm
     repoid: rhel-9-for-x86_64-appstream-rpms
-    size: 5045036
-    checksum: sha256:5eab24ea8ff75877b9454b423102248b37f5e15837ae8ecd1808077ee4495fca
+    size: 5057555
+    checksum: sha256:16c3521eb6d6ab47109306671aed1c03e6ca73cc8e0ed35885bfc2188f36ecda
     name: openssl-devel
-    evr: 1:3.5.9-1.el9_9
-    sourcerpm: openssl-3.5.9-1.el9_9.src.rpm
+    evr: 1:3.5.10-1.el9_9
+    sourcerpm: openssl-3.5.10-1.el9_9.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/Packages/p/pcre2-devel-10.40-7.el9_8.x86_64.rpm
     repoid: rhel-9-for-x86_64-appstream-rpms
     size: 530728
@@ -837,34 +837,6 @@ arches:
     name: expat
     evr: 2.5.0-9.el9_9.8
     sourcerpm: expat-2.5.0-9.el9_9.8.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-2.34-290.el9_9.2.x86_64.rpm
-    repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 2084959
-    checksum: sha256:ec14a172d9d50cb84956a4771b97693a6533d4ba5121287a8384fc121dd15b7e
-    name: glibc
-    evr: 2.34-290.el9_9.2
-    sourcerpm: glibc-2.34-290.el9_9.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-common-2.34-290.el9_9.2.x86_64.rpm
-    repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 321438
-    checksum: sha256:98e2a11467d4e461f70813b501d6a302cd75a8393f7e74c05b31fd6d760fdc54
-    name: glibc-common
-    evr: 2.34-290.el9_9.2
-    sourcerpm: glibc-2.34-290.el9_9.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-langpack-en-2.34-290.el9_9.2.x86_64.rpm
-    repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 684089
-    checksum: sha256:877f1ebfa74f442463b63a7fee417cc13e74385f597eaa01f8bafe45546b3ac1
-    name: glibc-langpack-en
-    evr: 2.34-290.el9_9.2
-    sourcerpm: glibc-2.34-290.el9_9.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-minimal-langpack-2.34-290.el9_9.2.x86_64.rpm
-    repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 30441
-    checksum: sha256:d326da350a3b63f2061ce9a1fc1c00b12842f1d0cc23f989ba08ae51772450dd
-    name: glibc-minimal-langpack
-    evr: 2.34-290.el9_9.2
-    sourcerpm: glibc-2.34-290.el9_9.2.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/groff-base-1.22.4-10.el9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
     size: 1133828
@@ -1012,13 +984,13 @@ arches:
     name: openssh-clients
     evr: 9.9p1-17.el9_9
     sourcerpm: openssh-9.9p1-17.el9_9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/o/openssl-3.5.9-1.el9_9.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/o/openssl-3.5.10-1.el9_9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 1573955
-    checksum: sha256:963adf14327b5da8b831ac9ac31cecdf200c84ab18bdd009f2dd4f5ed70ff603
+    size: 1577067
+    checksum: sha256:3c254ef9d90dfe1b0572b10a2338e0f6b5ae85fd6a916e6b6134d89abdb1d4a2
     name: openssl
-    evr: 1:3.5.9-1.el9_9
-    sourcerpm: openssl-3.5.9-1.el9_9.src.rpm
+    evr: 1:3.5.10-1.el9_9
+    sourcerpm: openssl-3.5.10-1.el9_9.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/p/pam-1.5.1-29.el9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
     size: 645188
@@ -1616,12 +1588,12 @@ arches:
     checksum: sha256:82046bf63e75d23a553194ab084d65087891e65fbc4a8de6b99afd857972788d
     name: openssh
     evr: 9.9p1-17.el9_9
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/source/SRPMS/Packages/o/openssl-3.5.9-1.el9_9.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/source/SRPMS/Packages/o/openssl-3.5.10-1.el9_9.src.rpm
     repoid: rhel-9-for-x86_64-baseos-source-rpms
-    size: 54059665
-    checksum: sha256:260f03b85c0f0b1169b4a5ac67afe7a8b1537ef9f3153ffc637d498a56a9ef6a
+    size: 54205691
+    checksum: sha256:b998618b7537c534c7cbb97c71c85307f09733052f1246b07c422ec2be673bc4
     name: openssl
-    evr: 1:3.5.9-1.el9_9
+    evr: 1:3.5.10-1.el9_9
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/source/SRPMS/Packages/p/pam-1.5.1-29.el9.src.rpm
     repoid: rhel-9-for-x86_64-baseos-source-rpms
     size: 1143418
@@ -1695,7 +1667,7 @@ arches:
     name: zstd
     evr: 1.5.5-1.el9_9.1
   module_metadata:
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/repodata/abc5665a0be61dc12f49b30c38a1dc1faf5422f7d7633d0f16659742186e3b3f-modules.yaml.gz
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/repodata/19bf194e86e67fc1e8e96ea86bef035cf9053e4a8ccf99951d041f2c8cd9a522-modules.yaml.gz
     repoid: rhel-9-for-x86_64-appstream-rpms
     size: 90457
-    checksum: sha256:abc5665a0be61dc12f49b30c38a1dc1faf5422f7d7633d0f16659742186e3b3f
+    checksum: sha256:19bf194e86e67fc1e8e96ea86bef035cf9053e4a8ccf99951d041f2c8cd9a522
