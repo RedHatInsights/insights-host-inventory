@@ -9,6 +9,7 @@ import pytest
 
 from app.exceptions import InventoryException
 from app.models import db
+from app.models import system_profile_transformer
 from app.queue.host_mq import IngressMessageConsumer
 from app.queue.host_mq import SystemProfileMessageConsumer
 from lib.host_repository import AddHostResult
@@ -73,6 +74,24 @@ def test_update_system_profile(mq_create_or_update_host, db_get_host, id_type):
         "rhel_ai": {"variant": "RHEL AI"},
         "crowdstrike": {"falcon_version": "7.2.2"},
     }
+
+
+def test_update_system_profile_reuses_validated_profile(mocker, mq_create_or_update_host, db_get_host):
+    input_host = base_host(insights_id=generate_uuid(), system_profile={"owner_id": OWNER_ID, "number_of_cpus": 1})
+    created_host = mq_create_or_update_host(input_host)
+    validate = mocker.spy(system_profile_transformer, "validate_and_transform")
+
+    input_host = base_host(
+        id=created_host.id, system_profile={"number_of_cpus": 4, "installed_packages": ["test-2.0-1.x86_64"]}
+    )
+    input_host.reporter = None
+    mq_create_or_update_host(input_host, consumer_class=SystemProfileMessageConsumer)
+
+    validate.assert_called_once()
+    persisted = db_get_host(created_host.id)
+    assert str(persisted.static_system_profile.owner_id) == OWNER_ID
+    assert persisted.static_system_profile.number_of_cpus == 4
+    assert persisted.dynamic_system_profile.installed_packages == ["test-2.0-1.x86_64"]
 
 
 @pytest.mark.usefixtures("db_get_host")

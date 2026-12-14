@@ -1697,7 +1697,7 @@
                     "description": "Name of the image",
                     "type": "string",
                     "example": "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest",
-                    "maxLength": 128,
+                    "maxLength": 520,
                     "x-wildcard": true
                   },
                   "image_digest": {
@@ -1711,7 +1711,7 @@
                     "description": "Name of the image",
                     "type": "string",
                     "example": "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest",
-                    "maxLength": 128,
+                    "maxLength": 520,
                     "x-wildcard": true
                   },
                   "cached_image_digest": {
@@ -1730,7 +1730,7 @@
                     "description": "Name of the image",
                     "type": "string",
                     "example": "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest",
-                    "maxLength": 128,
+                    "maxLength": 520,
                     "x-wildcard": true
                   },
                   "image_digest": {
@@ -1744,7 +1744,7 @@
                     "description": "Name of the image",
                     "type": "string",
                     "example": "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest",
-                    "maxLength": 128,
+                    "maxLength": 520,
                     "x-wildcard": true
                   },
                   "cached_image_digest": {
@@ -1763,7 +1763,7 @@
                     "description": "Name of the image",
                     "type": "string",
                     "example": "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest",
-                    "maxLength": 128,
+                    "maxLength": 520,
                     "x-wildcard": true
                   },
                   "image_digest": {
@@ -1777,7 +1777,7 @@
                     "description": "Name of the image",
                     "type": "string",
                     "example": "quay.io/centos-bootc/fedora-bootc-cloud:eln, 192.168.0.1:5000/foo/foo:latest",
-                    "maxLength": 128,
+                    "maxLength": 520,
                     "x-wildcard": true
                   },
                   "cached_image_digest": {

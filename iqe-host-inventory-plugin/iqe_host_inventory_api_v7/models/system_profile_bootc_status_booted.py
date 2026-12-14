@@ -30,13 +30,13 @@ class SystemProfileBootcStatusBooted(BaseModel):
     SystemProfileBootcStatusBooted
     """
 
-    image: Annotated[str, Field(strict=True, max_length=128)] | None = Field(
+    image: Annotated[str, Field(strict=True, max_length=520)] | None = Field(
         default=None, description="Name of the image"
     )
     image_digest: Annotated[str, Field(strict=True, max_length=135)] | None = Field(
         default=None, description="Digest of the image"
     )
-    cached_image: Annotated[str, Field(strict=True, max_length=128)] | None = Field(
+    cached_image: Annotated[str, Field(strict=True, max_length=520)] | None = Field(
         default=None, description="Name of the image"
     )
     cached_image_digest: Annotated[str, Field(strict=True, max_length=135)] | None = Field(

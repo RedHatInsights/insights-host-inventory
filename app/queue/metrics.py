@@ -41,6 +41,13 @@ ingress_message_handler_failure = Counter(
 ingress_message_handler_time = Summary(
     "inventory_ingress_message_handler_seconds", "Total time spent handling messages from the ingress queue"
 )
+ingress_batched_host_insert_time = Summary(
+    "inventory_ingress_batched_host_insert_seconds",
+    "Time spent flushing new hosts whose inserts were batched within an ingress message batch",
+)
+ingress_batched_host_insert_size = Summary(
+    "inventory_ingress_batched_host_insert_size", "Number of new hosts written by each batched insert flush"
+)
 consumed_message_size = Summary("inventory_consumed_message_size", "Size of incoming messages in bytes")
 produced_message_size = Summary("inventory_produced_message_size", "Size of outgoing messages in bytes")
 produce_large_message_failure = Counter(
