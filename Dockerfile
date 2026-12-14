@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi10/s2i-base:10.3-1796647858 AS kafka_build
+FROM registry.access.redhat.com/ubi10/s2i-base:10.3-1796881966 AS kafka_build
 
 USER 0
 ADD librdkafka .
@@ -6,7 +6,7 @@ RUN ./configure --prefix=/usr && \
     make && \
     make install
 
-FROM registry.access.redhat.com/ubi10/ubi-minimal:latest@sha256:d878ee3be25356c51a51cbd88de279a541de4ca75e4549d1e8cb22a63f7db23c
+FROM registry.access.redhat.com/ubi10/ubi-minimal:latest@sha256:029db6a61c7389158b92b24fd06664a8e3915bdf347bfcaf5603da12aad503e0
 
 USER root
 
@@ -44,8 +44,7 @@ COPY logconfig.yaml logconfig.yaml
 COPY manage.py manage.py
 COPY pyproject.toml pyproject.toml
 COPY uv.lock uv.lock
-COPY uv-build-version uv-build-version
-COPY scripts/get_uv_pip_specifier.py scripts/get_uv_pip_specifier.py
+COPY requirements-bootstrap.txt requirements-bootstrap.txt
 COPY pytest.ini pytest.ini
 COPY run_gunicorn.py run_gunicorn.py
 COPY run_command.sh run_command.sh
@@ -59,9 +58,7 @@ ENV UV_COMPILE_BYTECODE=1
 # See https://github.com/grpc/grpc/issues/43754
 ENV GRPC_PYTHON_CFLAGS=-march=x86-64-v2
 
-RUN UV_SPEC=$(python3 scripts/get_uv_pip_specifier.py --build-pin) && \
-    python3 -m pip install --upgrade pip setuptools wheel && \
-    python3 -m pip install "uv${UV_SPEC}" dumb-init && \
+RUN python3 -m pip install --require-hashes -r requirements-bootstrap.txt && \
     uv sync --frozen --no-dev && \
     chown -R 1001:0 "$APP_ROOT/.venv"
 
