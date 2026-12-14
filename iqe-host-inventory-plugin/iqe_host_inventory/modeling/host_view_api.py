@@ -372,7 +372,7 @@ class HostViewAPIWrapper(BaseEntity):
                     app_name=app_name,
                     **api_kwargs,
                 )
-            except Exception as exc:  # ruff:ignore[blind-except]
+            except Exception as exc:  # ruff:ignore[catch-exception-or-base-exception]
                 logger.warning("get_host_view_app_data failed: %s: %s", type(exc).__name__, exc)
                 return None
 
