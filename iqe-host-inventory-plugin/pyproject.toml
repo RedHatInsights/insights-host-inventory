@@ -31,7 +31,7 @@ dependencies = [
   "google-auth",
   "iqe-bindings>=26.12.2",
   "iqe-core[imposed-constraints]>=26.12.7.0",
-  "iqe-kessel-inventory-plugin>26.11.4.0",
+  "iqe-kessel-inventory-plugin>=26.12.14.0",
   "iqe-turnpike-plugin",
   "kessel-sdk>=2.10.0",
   "kubernetes",
