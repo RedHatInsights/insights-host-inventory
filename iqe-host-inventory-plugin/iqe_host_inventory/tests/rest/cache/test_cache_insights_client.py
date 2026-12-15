@@ -2,7 +2,6 @@ import os
 from time import sleep
 
 import pytest
-from iqe.utils.blockers import iqe_blocker
 
 from iqe_host_inventory import ApplicationHostInventory
 from iqe_host_inventory.utils.api_utils import is_ungrouped_host
@@ -388,7 +387,6 @@ def wait_for_staleness_cache_invalidation(delay: int = 1) -> None:
     sleep(delay)
 
 
-@iqe_blocker(iqe_blocker.jira("RHINENG-18758", category=iqe_blocker.PRODUCT_ISSUE))
 @pytest.mark.skipif(
     os.getenv("ENV_FOR_DYNACONF", "stage_proxy").lower() == "prod",
     reason="The cache invalidation takes a long time (possibly over 10 minutes) in Prod",
@@ -426,7 +424,6 @@ def test_cache_invalidation_insights_client_get_hosts_list_create_staleness(
     assert response[0].stale_timestamp != initial_timestamp
 
 
-@iqe_blocker(iqe_blocker.jira("RHINENG-18758", category=iqe_blocker.PRODUCT_ISSUE))
 @pytest.mark.skipif(
     os.getenv("ENV_FOR_DYNACONF", "stage_proxy").lower() == "prod",
     reason="The cache invalidation takes a long time (possibly over 10 minutes) in Prod",
@@ -467,7 +464,6 @@ def test_cache_invalidation_insights_client_get_hosts_list_update_staleness(
     assert response[0].stale_timestamp != initial_timestamp
 
 
-@iqe_blocker(iqe_blocker.jira("RHINENG-18758", category=iqe_blocker.PRODUCT_ISSUE))
 @pytest.mark.skipif(
     os.getenv("ENV_FOR_DYNACONF", "stage_proxy").lower() == "prod",
     reason="The cache invalidation takes a long time (possibly over 10 minutes) in Prod",

@@ -19,18 +19,18 @@ from app.exceptions import InputFormatException
 from app.exceptions import ValidationException
 from app.models import Host
 from app.models import HostSchema
-from app.serialization import _deserialize_canonical_facts
 from app.serialization import _deserialize_facts
 from app.serialization import _serialize_datetime
 from app.serialization import _serialize_per_reporter_staleness
 from app.serialization import deserialize_canonical_facts
 from app.serialization import deserialize_host
+from app.serialization import normalize_canonical_facts
 from app.serialization import serialize_canonical_facts
 from app.serialization import serialize_facts
 from app.serialization import serialize_host
 from app.serialization import serialize_host_system_profile
 from app.serialization import serialize_uuid
-from app.staleness_serialization import get_staleness_timestamps
+from app.staleness_serialization import _get_staleness_timestamps
 from app.staleness_serialization import get_sys_default_staleness
 from tests.helpers.test_utils import USER_IDENTITY
 from tests.helpers.test_utils import add_seconds
@@ -228,7 +228,7 @@ def test_with_all_common_fields_serialization_deserialize_host_compound(subtests
 @patch("app.models.schemas.Host")
 @patch("app.serialization._deserialize_tags")
 @patch("app.serialization._deserialize_facts")
-@patch("app.serialization._deserialize_canonical_facts")
+@patch("app.serialization.normalize_canonical_facts")
 def test_with_all_fields_serialization_deserialize_host_mocked(
     deserialize_canonical_facts, deserialize_facts, deserialize_tags, host, flask_app
 ):
@@ -317,7 +317,7 @@ def test_with_all_fields_serialization_deserialize_host_mocked(
 @patch("app.models.schemas.Host")
 @patch("app.serialization._deserialize_tags")
 @patch("app.serialization._deserialize_facts")
-@patch("app.serialization._deserialize_canonical_facts")
+@patch("app.serialization.normalize_canonical_facts")
 def test_without_facts_serialization_deserialize_host_mocked(
     deserialize_canonical_facts, deserialize_facts, deserialize_tags, host, flask_app
 ):
@@ -394,7 +394,7 @@ def test_without_facts_serialization_deserialize_host_mocked(
 @patch("app.models.schemas.Host")
 @patch("app.serialization._deserialize_tags")
 @patch("app.serialization._deserialize_facts")
-@patch("app.serialization._deserialize_canonical_facts")
+@patch("app.serialization.normalize_canonical_facts")
 def test_without_display_name_serialization_deserialize_host_mocked(
     deserialize_canonical_facts, deserialize_facts, deserialize_tags, host, flask_app
 ):
@@ -474,7 +474,7 @@ def test_without_display_name_serialization_deserialize_host_mocked(
 @patch("app.models.schemas.Host")
 @patch("app.serialization._deserialize_tags")
 @patch("app.serialization._deserialize_facts")
-@patch("app.serialization._deserialize_canonical_facts")
+@patch("app.serialization.normalize_canonical_facts")
 def test_without_system_profile_serialization_deserialize_host_mocked(
     deserialize_canonical_facts, deserialize_facts, deserialize_tags, host, flask_app
 ):
@@ -549,7 +549,7 @@ def test_without_system_profile_serialization_deserialize_host_mocked(
 @patch("app.models.schemas.Host")
 @patch("app.serialization._deserialize_tags")
 @patch("app.serialization._deserialize_facts")
-@patch("app.serialization._deserialize_canonical_facts")
+@patch("app.serialization.normalize_canonical_facts")
 def test_without_groups_serialization_deserialize_host_mocked(
     deserialize_canonical_facts, deserialize_facts, deserialize_tags, host, flask_app
 ):
@@ -612,7 +612,7 @@ def test_without_groups_serialization_deserialize_host_mocked(
 @patch("app.models.schemas.Host")
 @patch("app.serialization._deserialize_tags")
 @patch("app.serialization._deserialize_facts")
-@patch("app.serialization._deserialize_canonical_facts")
+@patch("app.serialization.normalize_canonical_facts")
 def test_invalid_host_error_serialization_deserialize_host_mocked(
     deserialize_canonical_facts, deserialize_facts, deserialize_tags, host, flask_app
 ):
@@ -849,7 +849,7 @@ def test_serialize_host_lifecycle_fields_from_last_check_in(flask_app):
         host.last_check_in = ref
 
         staleness = get_sys_default_staleness()
-        expected = get_staleness_timestamps(host, staleness)
+        expected = _get_staleness_timestamps(host, staleness)
 
         expected_state = Conditions.find_host_state(
             expected["stale_timestamp"],
@@ -858,7 +858,7 @@ def test_serialize_host_lifecycle_fields_from_last_check_in(flask_app):
         serialized = serialize_host(host, staleness, False, additional_fields=("state",))
         assert serialized["stale_timestamp"] == timestamp_to_str(expected["stale_timestamp"])
         assert serialized["stale_warning_timestamp"] == timestamp_to_str(expected["stale_warning_timestamp"])
-        assert serialized["culled_timestamp"] == timestamp_to_str(expected["culled_timestamp"])
+        assert serialized["culled_timestamp"] == timestamp_to_str(expected["deletion_timestamp"])
         assert serialized["state"] == expected_state
 
 
@@ -998,7 +998,7 @@ def test_values_are_stored_unchanged_serialization_deserialize_canonical_facts()
         "fqdn": "some fqdn",
         "mac_addresses": _randomly_formatted_sequence(("c2:00:d0:c8:61:01",)),
     }
-    result = _deserialize_canonical_facts(input)
+    result = normalize_canonical_facts(input)
     assert result == input
 
 
@@ -1013,14 +1013,14 @@ def test_unknown_fields_are_rejected_serialization_deserialize_canonical_facts()
         "mac_addresses": ["c2:00:d0:c8:61:01"],
     }
     input = {**canonical_facts, "unknown": "something"}
-    result = _deserialize_canonical_facts(input)
+    result = normalize_canonical_facts(input)
     assert result == canonical_facts
 
 
 def test_empty_fields_are_rejected_serialization_deserialize_canonical_facts():
     canonical_facts = {"fqdn": "some fqdn"}
     input = {**canonical_facts, "insights_id": "", "ip_addresses": [], "mac_addresses": tuple()}
-    result = _deserialize_canonical_facts(input)
+    result = normalize_canonical_facts(input)
     assert result == canonical_facts
 
 
