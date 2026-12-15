@@ -1,8 +1,6 @@
 import logging
 
 import pytest
-from iqe.base.datafiles import get_data_path_for_plugin
-from ocdeployer.utils import oc
 from sqlalchemy.orm import Session
 
 from iqe_host_inventory import ApplicationHostInventory
@@ -11,6 +9,7 @@ from iqe_host_inventory.modeling.wrappers import HostMessageWrapper
 from iqe_host_inventory.modeling.wrappers import HostWrapper
 from iqe_host_inventory.utils.api_utils import raises_apierror
 from iqe_host_inventory.utils.db_utils import query_hosts_by_ids
+from iqe_host_inventory.utils.k8s_utils import run_cji_from_file
 from iqe_host_inventory.utils.notifications_utils import check_delete_notifications_data
 from iqe_host_inventory.utils.notifications_utils import check_delete_notifications_headers
 from iqe_host_inventory.utils.staleness_utils import create_hosts_fresh_stale_stalewarning_culled
@@ -20,17 +19,8 @@ logger = logging.getLogger(__name__)
 
 
 def execute_reaper():
-    reaper_file = str(get_data_path_for_plugin("host_inventory").joinpath("start-reaper.yaml"))
     logger.info("Executing the host reaper...")
-    job_invocation = oc("apply", "-f", reaper_file, "-o", "name").stdout.decode("utf-8").strip()
-    logger.info("Getting the host reaper job name")
-    reaper_job = oc("get", "job", "-o", "name").stdout.decode("utf-8").split("\n")
-    reaper_job = next(job for job in reaper_job if "host-inventory-reaper" in job)
-    logger.info("Waiting for the host reaper job to finish")
-    oc("wait", "--for=condition=complete", "--timeout=3m", reaper_job)
-    logger.info("Deleting the host reaper job")
-    oc("delete", reaper_job)
-    oc("delete", job_invocation)
+    run_cji_from_file("start-reaper.yaml")
 
 
 def check_events_and_notifications(
