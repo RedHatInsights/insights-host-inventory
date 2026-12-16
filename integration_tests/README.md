@@ -5,7 +5,7 @@ They are excluded from the default `pytest` run.
 
 ## Prerequisites
 
-- Python 3.12 and [uv](https://docs.astral.sh/uv/).
+- Python 3.14 and [uv](https://docs.astral.sh/uv/).
 - Network access and credentials for the target environment and Vault.
 - Kerberos/GSSAPI build dependencies: `gcc`, `krb5-devel`, and `krb5-workstation`
   on Fedora; `build-essential`, `libkrb5-dev`, and `krb5-user` on Debian/Ubuntu.
@@ -14,8 +14,11 @@ They are excluded from the default `pytest` run.
 
 ## Installation and Development
 
-Run commands from the repository root. Install the dependencies, including
-`iqe-library` and its required extras:
+Run commands from the repository root. `uv sync` installs `iqe-library` from the
+main checkout at `../../../iqe-library` as an editable dependency. If your checkout
+layout differs, update the path in `pyproject.toml` and run `uv lock`.
+Install the test dependencies on the host: `dev.dockerfile` and `Dockerfile.upstream`
+build contexts do not include the local library checkout required by the dev group.
 
 ```bash
 uv sync
@@ -63,8 +66,8 @@ when you only want to verify connectivity and authentication.
 Set `ENV_FOR_DYNACONF` to select `stage`, `prod`, or `ephemeral`:
 
 ```bash
-# Prod currently has Basic credentials configured, but no JWT credentials
-ENV_FOR_DYNACONF=prod DYNACONF_HTTP__DEFAULT_AUTH_TYPE=basic \
+# Run the read-only smoke test using Prod's JWT credentials
+ENV_FOR_DYNACONF=prod \
   uv run pytest integration_tests/tests/test_smoke.py::test_hosts_status_code
 
 # Target a deployed ephemeral namespace
@@ -72,11 +75,34 @@ ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
   uv run pytest integration_tests/tests
 ```
 
-Stage uses JWT by default; its read-only smoke test also checks certificate auth.
-Ephemeral environments discover service URLs through OpenShift, provision the
-configured users before tests, and use password-grant JWT authentication.
+Stage and Prod use JWT by default; the Stage read-only smoke test also checks certificate auth.
+In ephemeral environments, the suite provisions the configured users once per
+pytest session. The `test_app` fixture discovers service URLs through OpenShift
+and uses password-grant JWT authentication.
 If `NAMESPACE` is omitted, the current `oc project` is used. Tests do not change
 the selected project or provision users on stage/prod.
+
+### Feature Flags
+
+Request `feature_flags` to read an evaluated flag in any environment, for example
+`feature_flags.get_flag("platform.rbac.workspaces", org_id="12345")`.
+Stage and Prod reads use the authenticated ConsoleDot session. For Prod, unset a
+previous Basic auth override or set `DYNACONF_HTTP__DEFAULT_AUTH_TYPE=jwt`.
+The ConsoleDot smoke test reads an existing flag without requiring a particular value:
+
+```bash
+ENV_FOR_DYNACONF=stage uv run pytest integration_tests/tests/test_unleash.py::test_console_feature_flag
+ENV_FOR_DYNACONF=prod uv run pytest integration_tests/tests/test_unleash.py::test_console_feature_flag
+```
+
+In ephemeral, `feature_flags` discovers the namespace's Unleash ingress and tokens
+and exposes `create_flag` and `set_flag`. The ephemeral smoke test creates a
+unique dummy flag, enables it, checks its value, and disables it:
+
+```bash
+ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
+  uv run pytest integration_tests/tests/test_unleash.py
+```
 
 ## Configuration and Vault
 

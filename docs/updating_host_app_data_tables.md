@@ -597,8 +597,8 @@ Apply the migration locally and run the test suite to verify your changes.
 # Apply the migration
 make upgrade_db
 
-# Run all tests
-pytest .
+# Run the local test suite
+pytest
 
 # Or run specific test files
 pytest tests/mq/test_host_app_mq_service.py tests/models/test_models.py -v

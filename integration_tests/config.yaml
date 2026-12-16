@@ -29,6 +29,9 @@ prod:
         basic:
           username: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: username}
           password: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: password}
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: refresh_token}
+          grant_type: refresh_token
 
 ephemeral:
   default_user: insights_inventory_qe
