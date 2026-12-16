@@ -84,10 +84,10 @@ the selected project or provision users on stage/prod.
 
 ### Feature Flags
 
-Request `feature_flags` to read an evaluated flag in any environment, for example
-`feature_flags.get_flag("platform.rbac.workspaces", org_id="12345")`.
-Stage and Prod reads use the authenticated ConsoleDot session. For Prod, unset a
-previous Basic auth override or set `DYNACONF_HTTP__DEFAULT_AUTH_TYPE=jwt`.
+Use `test_app.unleash` to read an evaluated flag in any environment, for example
+`test_app.unleash.get_flag("platform.rbac.workspaces", org_id=test_app.org_id)`.
+Stage and Prod reads use the app's user-authenticated ConsoleDot session. For
+Prod, unset a previous Basic auth override or set `DYNACONF_HTTP__DEFAULT_AUTH_TYPE=jwt`.
 The ConsoleDot smoke test reads an existing flag without requiring a particular value:
 
 ```bash
@@ -95,7 +95,7 @@ ENV_FOR_DYNACONF=stage uv run pytest integration_tests/tests/test_unleash.py::te
 ENV_FOR_DYNACONF=prod uv run pytest integration_tests/tests/test_unleash.py::test_console_feature_flag
 ```
 
-In ephemeral, `feature_flags` discovers the namespace's Unleash ingress and tokens
+In ephemeral, `test_app.unleash` discovers the namespace's Unleash ingress and tokens
 and exposes `create_flag` and `set_flag`. The ephemeral smoke test creates a
 unique dummy flag, enables it, checks its value, and disables it:
 

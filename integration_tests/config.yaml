@@ -8,6 +8,7 @@ default:
 
 stage:
   default_user: insights_inventory_qe
+  non_org_admin_user: insights_inventory_qe_2
   users:
     insights_inventory_qe:
       auth:
@@ -20,9 +21,22 @@ stage:
         cert:
           cert: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: cert}
           key: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: key}
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+    insights_inventory_qe_2:
+      auth:
+        basic:
+          username: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe_2, key: username}
+          password: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe_2, key: password}
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: 2-refresh_token}
+          grant_type: refresh_token
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe_2, key: org_id}
 
 prod:
   default_user: insights_inventory_qe
+  non_org_admin_user: insights_inventory_qe_2
   users:
     insights_inventory_qe:
       auth:
@@ -32,9 +46,22 @@ prod:
         jwt:
           refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: refresh_token}
           grant_type: refresh_token
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+    insights_inventory_qe_2:
+      auth:
+        basic:
+          username: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: username}
+          password: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: password}
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: 2-refresh_token}
+          grant_type: refresh_token
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: org_id}
 
 ephemeral:
   default_user: insights_inventory_qe
+  non_org_admin_user: insights_inventory_qe_2
   http:
     default_auth_type: jwt
   users:
@@ -72,4 +99,29 @@ ephemeral:
         cost_management:
           is_entitled: true
         settings:
+          is_entitled: true
+    insights_inventory_qe_2:
+      auth:
+        basic:
+          username: &non-admin-username insights_inventory_qe_2
+          password: *primary-user-password
+        jwt:
+          grant_type: password
+          username: *non-admin-username
+          password: *primary-user-password
+          scope: openid
+      attributes:
+        type: User
+        account_number: *primary-user-account
+        org_id: *primary-user-org
+        user_id: "98999"
+        email: insights_inventory_qe_2@redhat.com
+        first_name: Insights
+        last_name: Inventory 2
+        is_active: true
+        is_org_admin: false
+        is_internal: false
+        locale: en_US
+      entitlements:
+        insights:
           is_entitled: true

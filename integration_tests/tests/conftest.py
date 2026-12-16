@@ -5,10 +5,7 @@ from pathlib import Path
 import pytest
 from dynaconf.base import Settings
 from iqe_library.config import load_config
-from iqe_library.unleash import ConsoleDotFlags
-from iqe_library.unleash import EphemeralUnleash
 from pytest import Config as PytestConfig
-from pytest import FixtureRequest
 from requests import Session
 
 from integration_tests.utils.app import TestApp
@@ -47,10 +44,3 @@ def test_app(config: Settings) -> Iterator[TestApp]:
 @pytest.fixture(scope="session")
 def api_session(test_app: TestApp) -> Session:
     return test_app.api_session
-
-
-@pytest.fixture(scope="session")
-def feature_flags(config: Settings, request: FixtureRequest) -> ConsoleDotFlags | EphemeralUnleash:
-    if config.current_env.lower() == "ephemeral":
-        return EphemeralUnleash(config.ephemeral.namespace)
-    return ConsoleDotFlags(config.base_url, request.getfixturevalue("api_session"))
