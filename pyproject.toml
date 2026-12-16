@@ -107,6 +107,7 @@ dev = [
     "pydantic",
     "iqe-library[config,vault,http,kerberos,ephemeral,users,unleash]",
 ]
+ibutsu = ["pytest-ibutsu>=3.1.7"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -178,7 +179,7 @@ ignore_errors = true
 
 [tool.uv]
 package = false
-default-groups = "all"
+default-groups = ["dev"]
 required-version = ">=0.11.8"
 # Prefer uv-managed CPython so extension builds (e.g. psycopg2) get headers even when
 # the system interpreter lacks a matching -devel package.

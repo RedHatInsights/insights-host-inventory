@@ -82,6 +82,29 @@ and uses password-grant JWT authentication.
 If `NAMESPACE` is omitted, the current `oc project` is used. Tests do not change
 the selected project or provision users on stage/prod.
 
+### Reporting to Ibutsu
+
+For a local run, export `IBUTSU_TOKEN` using an Ibutsu API token with write
+access to the Insights QE project.
+
+```bash
+uv run --isolated --group ibutsu pytest integration_tests/tests \
+  --ibutsu https://ibutsu-api.<url>/api \
+  --ibutsu-project <ibutsu-project-id> \
+  --ibutsu-source host-inventory-integration-local --ibutsu-no-archive
+```
+
+The reporting group is installed in a temporary environment for this run.
+Jobs that already set `IBUTSU_MODE`, `IBUTSU_PROJECT`, and `IBUTSU_SOURCE`
+can omit the corresponding flags. Find the run by source in the Insights QE Ibutsu project.
+
+Results with captured Python logs include a `pytest.log` attachment. Failures
+also include `traceback.log`.
+
+To populate the Component and Environment fields, add
+`--ibutsu-data component=host_inventory --ibutsu-data env=stage`, using the
+actual test environment for `env`.
+
 ### Feature Flags
 
 Use `test_app.unleash` to read an evaluated flag in any environment, for example

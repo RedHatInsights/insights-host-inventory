@@ -302,6 +302,19 @@ wheels = [
 ]
 
 [[package]]
+name = "cattrs"
+version = "26.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/75/e72b839c3dc869c990b4842f3dba730bdcdf5215f68fc7955edf849a1792/cattrs-26.2.1.tar.gz", hash = "sha256:679132bfdc225c5ee40c024fc42519954767c387f950dc6751946c586bccdc6d", size = 525617, upload-time = "2026-09-26T20:53:21.114Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e8/cf/22794a399d99480486120e26e879ef008e21f5e85274c2ed591d568bb326/cattrs-26.2.1-py3-none-any.whl", hash = "sha256:a12aaa3453dc8f633a815293179f08b7421ed18d2575c459c3c736f840beac24", size = 74843, upload-time = "2026-09-26T20:53:19.767Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.10.23"
 source = { registry = "https://pypi.org/simple" }
@@ -1003,6 +1016,22 @@ wheels = [
 ]
 
 [[package]]
+name = "ibutsu-client"
+version = "3.1.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "lazy-imports" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5b/a3/38e10803f5b357f33ba69f48acfefc4c5e2e4597af9a4c2230c49cb50bae/ibutsu_client-3.1.4.tar.gz", hash = "sha256:5270219ed2ec44143d25fbba4a9a7b39ca17b02088738725020c4e12595186eb", size = 117087, upload-time = "2026-12-02T13:33:37.62Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a1/ea/6bf1f6b561f54a773f2d0c37806cb15363178e6c09b220a724a8dd55557e/ibutsu_client-3.1.4-py3-none-any.whl", hash = "sha256:040cc87d9ac683c71c913609184d8f5ee5812837fbd16bb3c497189455e669b3", size = 111389, upload-time = "2026-12-02T13:33:36.385Z" },
+]
+
+[[package]]
 name = "identify"
 version = "2.6.20"
 source = { registry = "https://pypi.org/simple" }
@@ -1126,6 +1155,9 @@ dev = [
     { name = "types-requests" },
     { name = "types-ujson" },
 ]
+ibutsu = [
+    { name = "pytest-ibutsu" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1199,6 +1231,7 @@ dev = [
     { name = "types-requests" },
     { name = "types-ujson" },
 ]
+ibutsu = [{ name = "pytest-ibutsu", specifier = ">=3.1.7" }]
 
 [[package]]
 name = "iqe-library"
@@ -1414,6 +1447,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d9/23/d2c8308466a6831043ac3518e480c2e1a06b21a13e0a8f6542ab29cf592a/lazy_importer-0.1.0.tar.gz", hash = "sha256:b2e296716ce015c0cd80e57b940e52727c5b934b34b8656d5ce06bdd0ee5fbdd", size = 84008, upload-time = "2026-10-20T00:36:58.369Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0a/28/7ded071d0975dcc6d5d106ffbf7b3ca420f7caa3b8a235fa604b6e37032a/lazy_importer-0.1.0-py3-none-any.whl", hash = "sha256:bd93fab7bef18e842eea02b839410954d37889140dc64ca4d9680aec6880c739", size = 12580, upload-time = "2026-10-20T00:36:57.176Z" },
+]
+
+[[package]]
+name = "lazy-imports"
+version = "1.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/67/04432aae0c1e2729bff14e1841f4a3fb63a9e354318e66622251487760c3/lazy_imports-1.2.0.tar.gz", hash = "sha256:3c546b3c1e7c4bf62a07f897f6179d9feda6118e71ef6ecc47a339cab3d2e2d9", size = 24470, upload-time = "2025-12-28T13:51:51.218Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cd/62/60ed24fa8707f10c1c5aef94791252b820be3dd6bdfc6e2fcdb08bc8912f/lazy_imports-1.2.0-py3-none-any.whl", hash = "sha256:97134d6552e2ba16f1a278e316f05313ab73b360e848e40d593d08a5c2406fdf", size = 18681, upload-time = "2025-12-28T13:51:49.802Z" },
 ]
 
 [[package]]
@@ -2375,6 +2417,22 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/cd/b0/cafee9c627c1bae228eb07c9977f679b3a7cb111b488307ab9594ba9e4da/pytest-dotenv-0.5.2.tar.gz", hash = "sha256:2dc6c3ac6d8764c71c6d2804e902d0ff810fa19692e95fe138aefc9b1aa73732", size = 3782, upload-time = "2020-06-16T12:38:03.4Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d0/da/9da67c67b3d0963160e3d2cbc7c38b6fae342670cc8e6d5936644b2cf944/pytest_dotenv-0.5.2-py3-none-any.whl", hash = "sha256:40a2cece120a213898afaa5407673f6bd924b1fa7eafce6bda0e8abffe2f710f", size = 3993, upload-time = "2020-06-16T12:38:01.139Z" },
+]
+
+[[package]]
+name = "pytest-ibutsu"
+version = "3.1.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "boto3" },
+    { name = "cattrs" },
+    { name = "ibutsu-client" },
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c2/90/6a7ad870a9fc42ea34c365d5a4debcce4f4e6cd5e1cd1a47b7ea99454f5f/pytest_ibutsu-3.1.7.tar.gz", hash = "sha256:cd6048af760163c7646fcd10570a46210e96f4c4bacf78c42c7d85ce59ac172f", size = 23018, upload-time = "2026-07-17T15:28:48.602Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ea/b1/700d858ba47ffca530edce7d347f2d1cad2151a158d3459b45a33d79a945/pytest_ibutsu-3.1.7-py3-none-any.whl", hash = "sha256:78c06dcc30f266c3132c5c3553fc726755911691d4f85f1f6ba762573576dd21", size = 25560, upload-time = "2026-07-17T15:28:47.645Z" },
 ]
 
 [[package]]
