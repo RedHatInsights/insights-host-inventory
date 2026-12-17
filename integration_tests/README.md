@@ -79,11 +79,13 @@ For a full ephemeral run, configure [notification email delivery](#notification-
 for the namespace and test recipient.
 
 Stage and Prod use JWT by default; the Stage read-only smoke test also checks certificate auth.
-In ephemeral environments, the suite provisions the configured users once per
-pytest session. The `test_app` fixture discovers service URLs through OpenShift
-and uses password-grant JWT authentication.
-If `NAMESPACE` is omitted, the current `oc project` is used. Tests do not change
-the selected project or provision users on stage/prod.
+In ephemeral environments, the suite uses `oc` to discover the gateway, SSO, and
+Keycloak admin credentials, then provisions the configured users once per pytest
+session. The `test_app` fixture uses password-grant JWT authentication.
+`config.ephemeral.namespace` defaults to `null`. Set it in the YAML configuration
+or with `DYNACONF_EPHEMERAL__NAMESPACE` to select a namespace explicitly. When
+unset, discovery uses `NAMESPACE`, then the current `oc project`. The fallback
+does not change the config value or the selected project.
 
 ### Reporting to Ibutsu
 
@@ -128,6 +130,34 @@ unique dummy flag, enables it, checks its value, and disables it:
 ```bash
 ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
   uv run pytest integration_tests/tests/test_unleash.py
+```
+
+### Running an OpenShift Job
+
+With local `oc` logged in to the ephemeral cluster, use `run_cronjob` to run a
+deployed CronJob on demand, even when its schedule is suspended. Like ephemeral discovery,
+the helper uses `ocviapy` to call the installed `oc` binary:
+
+```python
+from integration_tests.utils.oc_jobs import run_cronjob
+
+run_cronjob("host-inventory-reaper", namespace="ephemeral-example")
+```
+
+In an ephemeral test, use `EphemeralEnvParser(config.ephemeral.namespace).namespace`
+to resolve the same namespace as the suite. Import `EphemeralEnvParser` from
+`iqe_library.ephemeral`.
+
+The `oc` user needs permission to read the CronJob and create, read, and delete
+Jobs in that namespace. The helper waits up to 180 seconds by default
+(`timeout=` sets the wait in seconds). On exit it requests deletion of the
+one-off Job without waiting for removal.
+
+Run the ephemeral-only reaper smoke test to check that the Job completes:
+
+```bash
+ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
+  uv run pytest integration_tests/tests/test_host_reaper.py
 ```
 
 ### Notification Email
