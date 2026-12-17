@@ -24,7 +24,7 @@ build contexts do not include the local library checkout required by the dev gro
 uv sync
 ```
 
-Add tests under `integration_tests/tests/`. Use the `test_app` fixture to access
+Add live tests under `integration_tests/tests/`. Use the `test_app` fixture to access
 the Inventory API client, archive uploader, and shared configuration:
 
 ```python
@@ -52,7 +52,7 @@ uv run mypy integration_tests
 
 ```bash
 # Run the full suite (stage by default)
-uv run pytest integration_tests/tests
+uv run pytest integration_tests
 
 # Run only the read-only API smoke test
 uv run pytest integration_tests/tests/test_smoke.py::test_hosts_status_code
@@ -72,7 +72,7 @@ ENV_FOR_DYNACONF=prod \
 
 # Target a deployed ephemeral namespace
 ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
-  uv run pytest integration_tests/tests
+  uv run pytest integration_tests
 ```
 
 Stage and Prod use JWT by default; the Stage read-only smoke test also checks certificate auth.

@@ -1,6 +1,8 @@
+from collections.abc import Iterator
 from typing import Any
 
 from requests import Response
+from requests.exceptions import JSONDecodeError
 
 from integration_tests.utils.app import TestApp
 
@@ -9,11 +11,41 @@ def _non_null_params(**kwargs: Any) -> dict[str, Any]:
     return {k: v for k, v in kwargs.items() if v is not None}
 
 
+def _iter_org_ids(data: object) -> Iterator[object]:
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if key == "org_id":
+                yield value
+            yield from _iter_org_ids(value)
+    elif isinstance(data, list):
+        for item in data:
+            yield from _iter_org_ids(item)
+
+
 class InventoryAPI:
     def __init__(self, test_app: TestApp):
         self._test_app = test_app
         self.session = test_app.api_session
         self.base_url = f"{test_app.base_url}{test_app.config.hbi_api_base_path}"
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> Response:
+        response = self.session.request(method, f"{self.base_url}{path}", **kwargs)
+        try:
+            data = response.json()
+        except JSONDecodeError:
+            return response
+
+        org_ids = list(_iter_org_ids(data))
+        if not org_ids:
+            return response
+
+        expected_org_id = self._test_app.org_id
+        for org_id in org_ids:
+            if org_id != expected_org_id:
+                raise AssertionError(
+                    f"CRITICAL DATA LEAK! {response.url} returned org_id {org_id!r}; expected {expected_org_id!r}"
+                )
+        return response
 
     def get_host_list_response(
         self,
@@ -75,8 +107,7 @@ class InventoryAPI:
             filter=filter,
             fields=fields,
         )
-        response = self.session.get(f"{self.base_url}/hosts", params=params)
-        return response
+        return self._request("GET", "/hosts", params=params)
 
     def get_host_list(
         self,
@@ -167,8 +198,7 @@ class InventoryAPI:
             order_how=order_how,
             fields=fields,
         )
-        response = self.session.get(f"{self.base_url}/hosts/{host_ids}", params=params)
-        return response
+        return self._request("GET", f"/hosts/{host_ids}", params=params)
 
     def get_hosts_by_id(
         self,
