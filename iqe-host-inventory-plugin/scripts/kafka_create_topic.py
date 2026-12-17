@@ -11,7 +11,7 @@ future = admin_client.create_topics(new_topics)
 for f in future.values():
     try:
         f.result()
-    except Exception:  # ruff:ignore[blind-except]
+    except Exception:  # ruff:ignore[catch-exception-or-base-exception]
         print("Failed to create topic")
     else:
         print("Topic created")
