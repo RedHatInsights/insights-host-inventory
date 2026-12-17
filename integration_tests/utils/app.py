@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from dynaconf.base import Settings
 from iqe_library.http import create_session_from_config
+from iqe_library.notifications import NotificationsClient
 from iqe_library.unleash import ConsoleDotFlags
 from iqe_library.unleash import EphemeralUnleash
 from requests import Session
@@ -42,6 +43,10 @@ class TestApp:
     def org_id(self) -> str:
         user = self.user if self.user is not None else self.config.default_user
         return str(self.config.users[user].attributes.org_id)
+
+    @cached_property
+    def notifications(self) -> NotificationsClient:
+        return NotificationsClient(self.base_url, self.api_session, timeout=self.config.http.get("timeout", 30))
 
     @cached_property
     def unleash(self) -> ConsoleDotFlags | EphemeralUnleash:

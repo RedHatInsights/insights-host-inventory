@@ -75,6 +75,9 @@ ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
   uv run pytest integration_tests
 ```
 
+For a full ephemeral run, configure [notification email delivery](#notification-email)
+for the namespace and test recipient.
+
 Stage and Prod use JWT by default; the Stage read-only smoke test also checks certificate auth.
 In ephemeral environments, the suite provisions the configured users once per
 pytest session. The `test_app` fixture discovers service URLs through OpenShift
@@ -126,6 +129,17 @@ unique dummy flag, enables it, checks its value, and disables it:
 ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
   uv run pytest integration_tests/tests/test_unleash.py
 ```
+
+### Notification Email
+
+Notification email tests create a temporary behavior group for the Inventory
+event, trigger the event, and search Gmail for a matching subject and body
+received after the test started. The group is deleted when the test finishes.
+
+The test account needs permission to manage behavior groups and use the email
+integration. A recipient must have the relevant email preference enabled and
+receive mail in the inbox configured by `gmail_token` (Gmail authorized-user
+JSON from Vault).
 
 ## Configuration and Vault
 

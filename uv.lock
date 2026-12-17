@@ -836,6 +836,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/d4/0f8481baa50f75db3bb19a0df79fe19615e66eccfc3afb0b946dcb8791b3/google_auth-2.62.2-py3-none-any.whl", hash = "sha256:e9bcdb0679b6a4369ac327c5c59f06d92f7b4cd2624e7100294c14632f55a36b", size = 270150, upload-time = "2026-11-10T15:50:53.408Z" },
 ]
 
+[package.optional-dependencies]
+requests = [
+    { name = "requests" },
+]
+
 [[package]]
 name = "googleapis-common-protos"
 version = "1.76.0"
@@ -1135,7 +1140,7 @@ dev = [
     { name = "coverage" },
     { name = "faker" },
     { name = "honcho" },
-    { name = "iqe-library", extra = ["config", "ephemeral", "http", "kerberos", "unleash", "users", "vault"] },
+    { name = "iqe-library", extra = ["config", "email", "ephemeral", "http", "kerberos", "unleash", "users", "vault"] },
     { name = "mypy" },
     { name = "opentelemetry-test-utils" },
     { name = "pgxnclient" },
@@ -1211,7 +1216,7 @@ dev = [
     { name = "coverage" },
     { name = "faker" },
     { name = "honcho" },
-    { name = "iqe-library", extras = ["config", "vault", "http", "kerberos", "ephemeral", "users", "unleash"], editable = "../../../iqe-library" },
+    { name = "iqe-library", extras = ["config", "vault", "http", "kerberos", "ephemeral", "users", "unleash", "email"], editable = "../../../iqe-library" },
     { name = "mypy" },
     { name = "opentelemetry-test-utils", specifier = "==0.66b2" },
     { name = "pgxnclient" },
@@ -1244,6 +1249,9 @@ config = [
     { name = "jinja2" },
     { name = "pyyaml" },
 ]
+email = [
+    { name = "google-auth", extra = ["requests"] },
+]
 ephemeral = [
     { name = "ocviapy" },
 ]
@@ -1274,22 +1282,21 @@ vault = [
 [package.metadata]
 requires-dist = [
     { name = "dynaconf", marker = "extra == 'config'", specifier = "==3.2.13" },
+    { name = "google-auth", extras = ["requests"], marker = "extra == 'email'", specifier = ">=2" },
     { name = "hvac", marker = "extra == 'vault'", specifier = ">=2" },
     { name = "iqe-library", extras = ["http"], marker = "extra == 'unleash'" },
+    { name = "iqe-library", extras = ["http"], marker = "extra == 'vault'" },
     { name = "jinja2", marker = "extra == 'config'", specifier = ">=3" },
     { name = "ocviapy", marker = "extra == 'ephemeral'" },
     { name = "python-keycloak", marker = "extra == 'users'", specifier = ">=5.8.1,<6" },
     { name = "pyyaml", marker = "extra == 'config'", specifier = ">=6" },
     { name = "requests", marker = "extra == 'http'", specifier = ">=2.32.2" },
-    { name = "requests", marker = "extra == 'vault'", specifier = ">=2.32.2" },
     { name = "requests-gssapi", marker = "extra == 'kerberos'" },
     { name = "truststore", marker = "extra == 'http'", specifier = ">=0.10" },
-    { name = "truststore", marker = "extra == 'vault'", specifier = ">=0.10" },
     { name = "urllib3", marker = "extra == 'http'", specifier = ">=1.26.5" },
-    { name = "urllib3", marker = "extra == 'vault'", specifier = ">=1.26.5" },
     { name = "yggdrasil-engine", marker = "extra == 'unleash'", specifier = ">=2,<3" },
 ]
-provides-extras = ["http", "config", "vault", "kerberos", "ephemeral", "users", "unleash"]
+provides-extras = ["http", "config", "vault", "kerberos", "ephemeral", "users", "unleash", "email"]
 
 [package.metadata.requires-dev]
 dev = [

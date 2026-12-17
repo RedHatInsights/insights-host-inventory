@@ -5,6 +5,7 @@ default:
     default_auth_type: jwt
     headers:
       Content-Type: application/json
+  gmail_token: !from_vault {path: secrets/qe/global/insights-qe-sa, key: token}
 
 stage:
   default_user: insights_inventory_qe
