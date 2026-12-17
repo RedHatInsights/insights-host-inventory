@@ -49,6 +49,7 @@ from app.models import HostGroupAssoc
 from app.models import db
 from app.models.constants import WORKLOADS_FIELDS
 from app.models.host_app_data import HostAppDataAdvisor
+from app.models.host_app_data import HostAppDataCompliance
 from app.models.host_app_data import HostAppDataMalware
 from app.models.host_app_data import HostAppDataPatch
 from app.models.host_app_data import HostAppDataVulnerability
@@ -816,7 +817,8 @@ def _app_models_needed_for_host_filter(host_filter: dict | None) -> list:
     the export query also joins any app-data tables referenced by dedicated
     host-level filter params (recommendation_severity, incident_status,
     cve_severity, known_exploit, security_rule, installable_advisory_type, template,
-    last_scan_result, last_scan_start, last_scan_end).
+    last_scan_result, last_scan_start, last_scan_end, policy_assignment,
+    compliance_last_scan_start, compliance_last_scan_end).
     """
     if not host_filter:
         return []
@@ -830,6 +832,12 @@ def _app_models_needed_for_host_filter(host_filter: dict | None) -> list:
         models.append(HostAppDataPatch)
     if host_filter.get("last_scan_result") or host_filter.get("last_scan_start") or host_filter.get("last_scan_end"):
         models.append(HostAppDataMalware)
+    if (
+        host_filter.get("policy_assignment")
+        or host_filter.get("compliance_last_scan_start")
+        or host_filter.get("compliance_last_scan_end")
+    ):
+        models.append(HostAppDataCompliance)
     return models
 
 
