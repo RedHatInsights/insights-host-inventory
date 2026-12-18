@@ -10,6 +10,8 @@ from integration_tests.utils.user import TestUser
 
 
 def test_new_system_registered_email(default_test_user: TestUser) -> None:
+    if default_test_user.config.current_env.lower() == "ephemeral":
+        pytest.skip("The host reaper smoke test requires an ephemeral environment")
     notifications = default_test_user.notifications
     endpoint_id = notifications.get_or_create_email_endpoint()
     with (
