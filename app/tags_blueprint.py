@@ -1,10 +1,13 @@
+from http import HTTPStatus
+
 from flask import Blueprint
+from flask import abort
 from flask import current_app
 from flask import jsonify
 from flask import request
-from sqlalchemy import and_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import load_only
+from werkzeug.exceptions import HTTPException
 
 from app.audit import capture_audit_context
 from app.audit import guard_audit_logging
@@ -12,6 +15,7 @@ from app.audit import log_audit_event
 from app.auth.identity import from_auth_header
 from app.models import Host
 from app.models import db
+from app.security_logging import _DENIED_RESOURCE_KEY
 from lib.db import session_guard
 
 tags_bp = Blueprint("tags", __name__)
@@ -69,11 +73,12 @@ def update_host_tags(session, host, tags):
         return False
 
 
-def process_host_batch(session, identity, batch_ids, tags):
+def process_host_batch(identity, batch_ids, tags, rbac_filter):
+    from lib.host_repository import get_host_list_by_id_list_from_db
+
     hosts = (
-        session.query(Host)
+        get_host_list_by_id_list_from_db(batch_ids, identity, rbac_filter)
         .options(load_only(Host.id, Host.tags, Host.tags_alt))
-        .filter(and_(Host.org_id == identity.org_id, Host.id.in_(batch_ids)))
         .all()
     )
     found_host_ids = {str(host.id) for host in hosts}
@@ -81,7 +86,7 @@ def process_host_batch(session, identity, batch_ids, tags):
 
     processed = 0
     for host in hosts:
-        if update_host_tags(session, host, tags):
+        if update_host_tags(db.session, host, tags):
             processed += 1
     return processed, not_found
 
@@ -130,6 +135,31 @@ def bulk_tag_hosts():
                 {"error": f"Too many tags provided. Maximum allowed is {config.api_bulk_tag_count_allowed}"}
             ), 400
 
+        from app.auth.rbac import KesselResourceTypes
+        from app.common import inventory_config
+        from lib.feature_flags import FLAG_INVENTORY_API_READ_ONLY
+        from lib.feature_flags import get_flag_value
+        from lib.middleware import resolve_permission
+
+        permission = KesselResourceTypes.HOST.update
+
+        # Enforce read-only mode for write operations.
+        if permission.write_operation and get_flag_value(FLAG_INVENTORY_API_READ_ONLY, identity.org_id):
+            abort(503, "Inventory API is currently in read-only mode.")
+
+        # Enforce RBAC / Kessel authorization.
+        rbac_filter = None
+        if not inventory_config().bypass_rbac:
+            allowed, rbac_filter = resolve_permission(identity, permission, host_id_list)
+            if not allowed:
+                unauthorized_ids = rbac_filter.get("unauthorized_ids", []) if rbac_filter else []
+                denied_ids = unauthorized_ids or host_id_list
+                with guard_audit_logging():
+                    scope = request.environ.get("asgi.scope", {})
+                    ctx = scope.setdefault("extensions", {}).setdefault("connexion_context", {})
+                    ctx[_DENIED_RESOURCE_KEY] = (permission.resource_type.name, ", ".join(denied_ids))
+                abort(HTTPStatus.FORBIDDEN)
+
         processed_hosts = 0
         not_found_hosts = []
         total_hosts = len(host_id_list)
@@ -138,7 +168,7 @@ def bulk_tag_hosts():
         for i in range(0, total_hosts, batch_size):
             batch_ids = host_id_list[i : i + batch_size]
             with session_guard(db.session) as session:
-                processed, missing = process_host_batch(session, identity, batch_ids, tags)
+                processed, missing = process_host_batch(identity, batch_ids, tags, rbac_filter)
                 processed_hosts += processed
                 not_found_hosts.extend(missing)
                 try:
@@ -153,6 +183,8 @@ def bulk_tag_hosts():
             response["warning"] = f"Some hosts were not found: {', '.join(not_found_hosts)}"
         return jsonify(response), 200
 
+    except HTTPException:
+        raise
     except Exception as e:
         current_app.logger.error(f"Error in bulk_tag_hosts: {str(e)}")
         return jsonify({"error": "Internal server error"}), 500
