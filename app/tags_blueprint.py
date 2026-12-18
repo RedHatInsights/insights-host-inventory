@@ -6,13 +6,16 @@ from flask import current_app
 from flask import jsonify
 from flask import request
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import load_only
 from werkzeug.exceptions import HTTPException
 
 from app.audit import capture_audit_context
 from app.audit import guard_audit_logging
 from app.audit import log_audit_event
 from app.auth.identity import from_auth_header
+from app.models import Host
 from app.models import db
+from app.security_logging import _DENIED_RESOURCE_KEY
 from lib.db import session_guard
 
 tags_bp = Blueprint("tags", __name__)
@@ -73,7 +76,11 @@ def update_host_tags(session, host, tags):
 def process_host_batch(identity, batch_ids, tags, rbac_filter):
     from lib.host_repository import get_host_list_by_id_list_from_db
 
-    hosts = get_host_list_by_id_list_from_db(batch_ids, identity, rbac_filter).all()
+    hosts = (
+        get_host_list_by_id_list_from_db(batch_ids, identity, rbac_filter)
+        .options(load_only(Host.id, Host.tags, Host.tags_alt))
+        .all()
+    )
     found_host_ids = {str(host.id) for host in hosts}
     not_found = [hid for hid in batch_ids if str(hid) not in found_host_ids]
 
@@ -122,6 +129,12 @@ def bulk_tag_hosts():
         if not host_id_list:
             return jsonify({"error": "Missing required field: host_id_list"}), 400
 
+        config = current_app.config["INVENTORY_CONFIG"]
+        if len(tags) > config.api_bulk_tag_count_allowed:
+            return jsonify(
+                {"error": f"Too many tags provided. Maximum allowed is {config.api_bulk_tag_count_allowed}"}
+            ), 400
+
         from app.auth.rbac import KesselResourceTypes
         from app.common import inventory_config
         from lib.feature_flags import FLAG_INVENTORY_API_READ_ONLY
@@ -139,22 +152,13 @@ def bulk_tag_hosts():
         if not inventory_config().bypass_rbac:
             allowed, rbac_filter = resolve_permission(identity, permission, host_id_list)
             if not allowed:
+                unauthorized_ids = rbac_filter.get("unauthorized_ids", []) if rbac_filter else []
+                denied_ids = unauthorized_ids or host_id_list
                 with guard_audit_logging():
-                    log_audit_event(
-                        action="POST",
-                        resource_type=permission.resource_type.name,
-                        resource_id=", ".join(host_id_list),
-                        outcome="failure",
-                        context=capture_audit_context(identity),
-                        reason="permission_denied",
-                    )
+                    scope = request.environ.get("asgi.scope", {})
+                    ctx = scope.setdefault("extensions", {}).setdefault("connexion_context", {})
+                    ctx[_DENIED_RESOURCE_KEY] = (permission.resource_type.name, ", ".join(denied_ids))
                 abort(HTTPStatus.FORBIDDEN)
-
-        config = current_app.config["INVENTORY_CONFIG"]
-        if len(tags) > config.api_bulk_tag_count_allowed:
-            return jsonify(
-                {"error": f"Too many tags provided. Maximum allowed is {config.api_bulk_tag_count_allowed}"}
-            ), 400
 
         processed_hosts = 0
         not_found_hosts = []
