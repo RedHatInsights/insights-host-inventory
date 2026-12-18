@@ -126,7 +126,12 @@ export function makeRetryClient(
           "--slurp",
           `repos/${repository}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=100`,
         ]),
-      ).flat(),
+      ).flatMap(page => {
+        if (!Array.isArray(page?.workflow_runs)) {
+          throw new Error("Invalid workflow run response: expected workflow_runs array");
+        }
+        return page.workflow_runs;
+      }),
     run: runId =>
       JSON.parse(gh(["api", `repos/${repository}/actions/runs/${runId}`])),
     rerun: runId =>
@@ -141,7 +146,8 @@ export function makeRetryClient(
 
 async function main() {
   const repository = process.env.GITHUB_REPOSITORY;
-  const dryRun = process.env.APPROVE_MINTMAKER_MODE !== "approve";
+  // The workflow maps the APPROVE_MINTMAKER_MODE repository variable here.
+  const dryRun = process.env.APPROVE_MODE !== "approve";
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository || "")) {
     throw new Error("GITHUB_REPOSITORY must be set to owner/repository");
   }
