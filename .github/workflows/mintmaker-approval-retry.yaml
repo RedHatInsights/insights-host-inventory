@@ -1,0 +1,50 @@
+name: MintMaker approval retry
+
+# Periodically retries the Approve MintMaker updates workflow for pull
+# requests whose required checks passed after the approval run had already
+# stopped waiting. A rerun preserves the original pull_request_target event,
+# so the pinned Marketplace approval action keeps working, and the approval
+# workflow's own gate revalidates everything before any approval.
+#
+# This job only reads required-check results and approval-run state; it
+# never reruns application tests or image builds.
+#
+# Dry-run by default: reruns are only requested when a maintainer has set
+# APPROVE_MINTMAKER_MODE=approve (the same variable that enables approvals).
+
+on:
+  schedule:
+    # Every six hours at :17 UTC. Scheduled runs can be delayed by GitHub.
+    - cron: "17 */6 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mintmaker-approval-retry
+  cancel-in-progress: true
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Checkout trusted retry script
+        # Runs from the default branch; no pull request code is checked out.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Retry approvals whose required checks now pass
+        run: node .github/scripts/mintmaker-approval-retry.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          APPROVE_MODE: ${{ vars.APPROVE_MINTMAKER_MODE == 'approve' && 'approve' || 'dry-run' }}
