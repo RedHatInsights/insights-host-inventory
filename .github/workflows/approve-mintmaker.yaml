@@ -6,8 +6,10 @@ run-name: "MintMaker approval #${{ github.event.pull_request.number }} @ ${{ git
 
 # Default: dry run. Maintainers must confirm the required-check policy and
 # enable Actions PR reviews before setting APPROVE_MINTMAKER_MODE=approve.
-# The selected approval action needs a PR event; it does not support
+# The selected action needs a PR event; it does not support
 # workflow_run, scheduled scans, or workflow_dispatch PR-number inputs.
+# The mintmaker-approval-retry workflow retries completed runs of this
+# workflow when required checks pass after this run has stopped waiting.
 on:
   pull_request_target:
     branches: [master]

@@ -15,8 +15,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Test MintMaker eligibility gate
-        run: node --test .github/scripts/approve-mintmaker.test.mjs
+      - name: Test MintMaker approval scripts
+        run: node --test .github/scripts/approve-mintmaker.test.mjs .github/scripts/mintmaker-approval-retry.test.mjs
 
   lints:
     runs-on: ubuntu-latest
