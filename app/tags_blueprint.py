@@ -139,6 +139,15 @@ def bulk_tag_hosts():
         if not inventory_config().bypass_rbac:
             allowed, rbac_filter = resolve_permission(identity, permission, host_id_list)
             if not allowed:
+                with guard_audit_logging():
+                    log_audit_event(
+                        action="POST",
+                        resource_type=permission.resource_type.name,
+                        resource_id=", ".join(host_id_list),
+                        outcome="failure",
+                        context=capture_audit_context(identity),
+                        reason="permission_denied",
+                    )
                 abort(HTTPStatus.FORBIDDEN)
 
         config = current_app.config["INVENTORY_CONFIG"]
