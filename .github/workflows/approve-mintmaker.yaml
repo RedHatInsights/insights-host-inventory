@@ -1,0 +1,67 @@
+name: Approve MintMaker updates
+
+# Approves eligible MintMaker (Renovate) pull requests once the
+# GitHub-designated required checks for the current commit are satisfied.
+# The approval policy is implemented in .github/scripts/approve-mintmaker.mjs
+# and the eligibility rules live in renovate.json ("auto-approve" labels).
+#
+# This workflow ships in DRY-RUN mode: it records the decisions it would
+# make without submitting any review. Maintainers enable real approvals by
+# setting the APPROVE_MINTMAKER_MODE repository variable to "approve" (or by
+# running the workflow manually with the "approve" input), after completing
+# the prerequisites listed in the pull request that introduced this file:
+#   - GitHub Actions are allowed to create and approve pull requests
+#     (Settings -> Actions -> General -> Workflow permissions).
+#   - The Konflux production-image build check is marked required, so a
+#     build regression blocks approval. Optional checks are ignored.
+#   - Dry-run results have been reviewed.
+#
+# Approvals are submitted as github-actions[bot] using the workflow's own
+# GITHUB_TOKEN. The job never checks out or executes pull request code.
+
+on:
+  # Re-evaluate after GitHub-hosted CI finishes for a PR.
+  workflow_run:
+    workflows:
+      - Checks
+      - Container image build and publish
+    types: [completed]
+  # Retry fallback for external (Konflux) required checks, which finish
+  # outside GitHub Actions and therefore produce no workflow_run event.
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      approve:
+        description: "Approve matching pull requests (overrides dry-run default)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  checks: read
+  statuses: read
+  pull-requests: write
+
+concurrency:
+  group: approve-mintmaker
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout approval script
+        # Runs from the default branch; no pull request code is checked out.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Evaluate dependency pull requests
+        run: node --test .github/scripts/approve-mintmaker.test.mjs && node .github/scripts/approve-mintmaker.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          # "approve" only when explicitly requested via manual dispatch or
+          # after maintainers set APPROVE_MINTMAKER_MODE; dry-run otherwise.
+          APPROVE_MODE: ${{ (inputs.approve == true || vars.APPROVE_MINTMAKER_MODE == 'approve') && 'approve' || 'dry-run' }}
