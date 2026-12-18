@@ -44,7 +44,10 @@
       "matchUpdateTypes": [
         "digest"
       ],
-      "automerge": true
+      "automerge": true,
+      "addLabels": [
+        "auto-approve"
+      ]
     },
     {
       "description": "Keep Python dependency PR volume consistent with the former Dependabot limit",
@@ -63,6 +66,76 @@
       ],
       "addLabels": [
         "GitHub-Actions-Updates"
+      ]
+    },
+    {
+      "description": "Label root-project Python minor/patch updates eligible for CI-gated auto-approval",
+      "matchBaseBranches": [
+        "master"
+      ],
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchFileNames": [
+        "pyproject.toml"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "addLabels": [
+        "auto-approve"
+      ]
+    },
+    {
+      "description": "Label GitHub Actions minor/patch updates eligible for CI-gated auto-approval",
+      "matchBaseBranches": [
+        "master"
+      ],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "addLabels": [
+        "auto-approve"
+      ]
+    },
+    {
+      "description": "Label Tekton minor/patch/digest updates eligible for CI-gated auto-approval",
+      "matchBaseBranches": [
+        "master"
+      ],
+      "matchManagers": [
+        "tekton"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "addLabels": [
+        "auto-approve"
+      ]
+    },
+    {
+      "description": "Label librdkafka submodule digest updates eligible for CI-gated auto-approval",
+      "matchBaseBranches": [
+        "master"
+      ],
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "matchDepNames": [
+        "librdkafka"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "addLabels": [
+        "auto-approve"
       ]
     },
     {
