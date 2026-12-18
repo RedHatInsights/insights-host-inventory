@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class TestApp:
+class TestUser:
     __test__ = False  # Otherwise pytest would think that this class includes tests
     config: Settings
     api_session: Session
@@ -36,8 +36,8 @@ class TestApp:
         from integration_tests.utils.archive import ArchiveUploader
         from integration_tests.utils.rest_api import InventoryAPI
 
-        self.uploader = ArchiveUploader(test_app=self)
-        self.hbi_api = InventoryAPI(test_app=self)
+        self.uploader = ArchiveUploader(test_user=self)
+        self.hbi_api = InventoryAPI(test_user=self)
 
     @property
     def org_id(self) -> str:
@@ -50,7 +50,7 @@ class TestApp:
 
     @cached_property
     def unleash(self) -> ConsoleDotFlags | EphemeralUnleash:
-        """Use local Unleash or the app's user-authenticated ConsoleDot session."""
+        """Use local Unleash or the user's authenticated ConsoleDot session."""
         if self.config.current_env.lower() == "ephemeral":
             return EphemeralUnleash(self.config.ephemeral.namespace)
         return ConsoleDotFlags(self.base_url, self.api_session)
@@ -79,10 +79,10 @@ class TestApp:
 
 
 @contextmanager
-def create_test_app(config: Settings, *, user: str | None = None, auth_type: str | None = None) -> Iterator[TestApp]:
-    """Own one independent session for the lifetime of an app, without changing config."""
+def build_test_user(config: Settings, *, user: str | None = None, auth_type: str | None = None) -> Iterator[TestUser]:
+    """Build a TestUser with an independent session, without changing config."""
     if auth_type is None:
         auth_type = config.http.default_auth_type
     base_url = config.cert_base_url if auth_type == "cert" else config.base_url
     with create_session_from_config(config, user=user, auth_type=auth_type) as session:
-        yield TestApp(config=config, api_session=session, base_url=base_url, user=user)
+        yield TestUser(config=config, api_session=session, base_url=base_url, user=user)

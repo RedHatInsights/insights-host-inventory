@@ -8,10 +8,10 @@ import pytest
 from dynaconf.base import Settings
 from iqe_library.config import load_config
 from pytest import Config as PytestConfig
-from requests import Session
 
-from integration_tests.utils.app import TestApp
-from integration_tests.utils.app import create_test_app
+from integration_tests.utils.archive import TEST_HOST_FQDN_PREFIX
+from integration_tests.utils.user import TestUser
+from integration_tests.utils.user import build_test_user
 
 _LOG_FORMAT = "%(levelname)s %(asctime)s %(message)s"
 _LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -52,8 +52,8 @@ def config() -> Settings:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ephemeral_users(test_app: TestApp) -> Iterator[None]:
-    config = test_app.config
+def ephemeral_users(default_test_user: TestUser) -> Iterator[None]:
+    config = default_test_user.config
     if config.current_env.lower() == "ephemeral":
         from iqe_library.users import provision_users_from_config
 
@@ -61,18 +61,20 @@ def ephemeral_users(test_app: TestApp) -> Iterator[None]:
 
         provision_users_from_config(config)
         if any("rbac" in user for user in config.users.values()):
-            with setup_configured_rbac(test_app):
+            with setup_configured_rbac(default_test_user):
                 yield
             return
     yield
 
 
-@pytest.fixture(scope="session")
-def test_app(config: Settings) -> Iterator[TestApp]:
-    with create_test_app(config) as app:
-        yield app
+@pytest.fixture(scope="session", autouse=True)
+def cleanup_test_hosts(default_test_user: TestUser) -> Iterator[None]:
+    """Delete matching test hosts at session teardown."""
+    yield
+    default_test_user.hbi_api.delete_hosts(hostname_or_id=TEST_HOST_FQDN_PREFIX)
 
 
 @pytest.fixture(scope="session")
-def api_session(test_app: TestApp) -> Session:
-    return test_app.api_session
+def default_test_user(config: Settings) -> Iterator[TestUser]:
+    with build_test_user(config) as test_user:
+        yield test_user

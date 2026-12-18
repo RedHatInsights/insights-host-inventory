@@ -14,7 +14,7 @@ from iqe_library.rbac.v1 import RbacV1Client
 from iqe_library.rbac.v2 import RbacV2Client
 from iqe_library.rbac.v2 import WorkspaceGrant
 
-from integration_tests.utils.app import TestApp
+from integration_tests.utils.user import TestUser
 
 _PROFILES_PATH = Path(__file__).parents[2] / "scripts/rbac-setup/vars/users.yml"
 type _WorkspaceType = Literal["root", "default", "ungrouped-hosts"]
@@ -38,16 +38,16 @@ def _workspace_grant(
 
 
 @contextmanager
-def setup_configured_rbac(test_app: TestApp) -> Iterator[None]:
+def setup_configured_rbac(test_user: TestUser) -> Iterator[None]:
     """Apply the configured profiles to the ephemeral test organization for the session."""
     with _PROFILES_PATH.open(encoding="utf-8") as stream:
         profiles: dict[str, list[_Role]] = {user["suffix"]: user["roles"] for user in yaml.safe_load(stream)["users"]}
 
     users: dict[str, list[_Role]] = {}
-    for name, user in test_app.config.users.items():
+    for name, user in test_user.config.users.items():
         if "rbac" not in user:
             continue
-        if str(user.attributes.org_id) != test_app.org_id or user.attributes.get("is_org_admin", False):
+        if str(user.attributes.org_id) != test_user.org_id or user.attributes.get("is_org_admin", False):
             raise ValueError(f"RBAC user {name!r} must be a non-admin in the test administrator's organization")
         profile = user.rbac
         if not isinstance(profile, str) or profile not in profiles:
@@ -57,7 +57,7 @@ def setup_configured_rbac(test_app: TestApp) -> Iterator[None]:
             raise ValueError(f"Duplicate RBAC username {username!r}")
         users[username] = profiles[profile]
 
-    rbac = test_app.rbac
+    rbac = test_user.rbac
     role_id = cache(rbac.get_role_id)
     workspace_id = cache(rbac.get_workspace_id) if isinstance(rbac, RbacV2Client) else None
     setups: dict[str, AbstractContextManager[str]] = {}

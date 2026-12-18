@@ -11,9 +11,11 @@ from iqe_library.archive import prepare_archive
 from requests import Response
 from requests.exceptions import HTTPError
 
-from integration_tests.utils.app import TestApp
+from integration_tests.utils.user import TestUser
 
 logger = logging.getLogger(__name__)
+
+TEST_HOST_FQDN_PREFIX = "hbi-test"
 
 
 class ArchiveUploadError(Exception):
@@ -39,10 +41,16 @@ def _poll_for_host(
     *,
     retries: int,
     timeout: float,
+    suppress_403: bool,
 ) -> dict[str, Any]:
     for attempt in range(1, retries + 1):
         logger.info(f"Attempt {attempt} to get the created host via {endpoint_name}")
-        results = fetch()
+        try:
+            results = fetch()
+        except HTTPError as error:
+            if not suppress_403 or error.response is None or error.response.status_code != 403:
+                raise
+            results = []
 
         if len(results) > 1:
             raise HostLookupError(
@@ -60,10 +68,10 @@ def _poll_for_host(
 
 
 class ArchiveUploader:
-    def __init__(self, test_app: TestApp):
-        self._test_app = test_app
-        self.session = test_app.api_session
-        self.base_url = f"{test_app.base_url}{test_app.config.ingress_api_base_path}"
+    def __init__(self, test_user: TestUser) -> None:
+        self._test_user = test_user
+        self.session = test_user.api_session
+        self.base_url = f"{test_user.base_url}{test_user.config.ingress_api_base_path}"
         self.upload_url = f"{self.base_url}/upload"
 
     def upload(
@@ -87,7 +95,7 @@ class ArchiveUploader:
         source_archive: str | Path = DEFAULT_ARCHIVE,
         wait_for_created: bool = True,
     ) -> HostArchiveData:
-        host_data = host_data or HostArchiveData.random(fqdn_prefix="hbi-test")
+        host_data = host_data or HostArchiveData.random(fqdn_prefix=TEST_HOST_FQDN_PREFIX)
         archive = prepare_archive(host_data, source_archive)
 
         try:
@@ -106,24 +114,29 @@ class ArchiveUploader:
 
         return host_data
 
-    def wait_for_host_created(self, insights_id: str, *, retries: int = 100, timeout: float = 0.5) -> dict[str, Any]:
+    def wait_for_host_created(
+        self, insights_id: str, *, retries: int = 100, timeout: float = 0.5, suppress_403: bool = True
+    ) -> dict[str, Any]:
+        """Wait for both host endpoints, treating HTTP 403 as a miss by default."""
         # Wait until the host is retrievable via GET /hosts
         host = _poll_for_host(
             insights_id,
-            fetch=lambda: self._test_app.hbi_api.get_host_list(insights_id=insights_id),
+            fetch=lambda: self._test_user.hbi_api.get_host_list(insights_id=insights_id),
             endpoint_name="GET /hosts",
             retries=retries,
             timeout=timeout,
+            suppress_403=suppress_403,
         )
 
         # Wait until the host is retrievable via GET /hosts/<host_id>
         host_id = host["id"]
         _poll_for_host(
             insights_id,
-            fetch=lambda: self._test_app.hbi_api.get_hosts_by_id([host_id]),
+            fetch=lambda: self._test_user.hbi_api.get_hosts_by_id([host_id]),
             endpoint_name=f"GET /hosts/{host_id}",
             retries=retries,
             timeout=timeout,
+            suppress_403=suppress_403,
         )
 
         return host

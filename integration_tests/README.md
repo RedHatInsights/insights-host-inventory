@@ -24,20 +24,20 @@ build contexts do not include the local library checkout required by the dev gro
 uv sync
 ```
 
-Add live tests under `integration_tests/tests/`. Use the `test_app` fixture to access
+Add live tests under `integration_tests/tests/`. Use the `default_test_user` fixture to access
 the Inventory API client, archive uploader, and shared configuration:
 
 ```python
-from integration_tests.utils.app import TestApp
+from integration_tests.utils.user import TestUser
 
 
-def test_list_hosts(test_app: TestApp) -> None:
-    response = test_app.hbi_api.get_host_list_response()
+def test_list_hosts(default_test_user: TestUser) -> None:
+    response = default_test_user.hbi_api.get_host_list_response()
     assert response.status_code == 200
 ```
 
 The fixture manages its HTTP session and closes it at teardown. For a different
-user or authentication mode, use the `create_test_app(config, user=..., auth_type=...)`
+user or authentication mode, use the `build_test_user(config, user=..., auth_type=...)`
 context manager with credentials defined in the configuration.
 
 Run static checks without contacting live services:
@@ -54,19 +54,23 @@ uv run mypy integration_tests
 # Run the full suite (stage by default)
 uv run pytest integration_tests
 
-# Run only the read-only API smoke test
+# Run only the API authentication smoke test
 uv run pytest integration_tests/tests/test_smoke.py::test_hosts_status_code
 ```
 
-The full suite includes tests that create hosts. Use the read-only smoke test
-when you only want to verify connectivity and authentication.
+The full suite includes tests that create hosts. At session teardown, the
+`cleanup_test_hosts` fixture uses `default_test_user`'s org-admin session to send
+`DELETE /hosts?hostname_or_id=hbi-test`. Inventory matches FQDNs and display names
+containing `hbi-test`, case-insensitively. This includes hosts left by earlier
+sessions and applies even when only the authentication smoke test is selected.
+Use a dedicated test organization.
 
 ### Selecting an Environment
 
 Set `ENV_FOR_DYNACONF` to select `stage`, `prod`, or `ephemeral`:
 
 ```bash
-# Run the read-only smoke test using Prod's JWT credentials
+# Run the authentication smoke test using Prod's JWT credentials
 ENV_FOR_DYNACONF=prod \
   uv run pytest integration_tests/tests/test_smoke.py::test_hosts_status_code
 
@@ -78,10 +82,10 @@ ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
 For a full ephemeral run, configure [notification email delivery](#notification-email)
 for the namespace and test recipient.
 
-Stage and Prod use JWT by default; the Stage read-only smoke test also checks certificate auth.
+Stage and Prod use JWT by default; the Stage authentication smoke test also checks certificate auth.
 In ephemeral environments, the suite uses `oc` to discover the gateway, SSO, and
 Keycloak admin credentials. It provisions the configured users and applies RBAC
-grants once per pytest session. The `test_app` fixture uses password-grant JWT
+grants once per pytest session. The `default_test_user` fixture uses password-grant JWT
 authentication.
 
 `config.ephemeral.namespace` defaults to `null`. Set it in the YAML configuration
@@ -94,9 +98,9 @@ does not change the config value or the selected project.
 Use a dedicated test organization. Each user's `rbac` value in the ephemeral
 configuration selects a profile from the
 [Ansible RBAC user catalog](../scripts/rbac-setup/vars/users.yml). This catalog
-defines named roles, custom permissions, and their workspace scopes. Like Stage
-and Prod, the test app checks `platform.rbac.workspaces` and the tenant's opt-in
-state to select the RBAC API. Stage and Prod use the existing grants.
+defines named roles, custom permissions, and their workspace scopes. As in Stage
+and Prod, the tests check `platform.rbac.workspaces` and the tenant's opt-in state
+to select the RBAC API. Stage and Prod use the existing grants.
 
 The session setup clears the regular default access group and removes existing
 custom memberships for users with a profile. It assigns grants in one group per
@@ -135,9 +139,9 @@ actual test environment for `env`.
 
 ### Feature Flags
 
-Use `test_app.unleash` to read an evaluated flag in any environment, for example
-`test_app.unleash.get_flag("platform.rbac.workspaces", org_id=test_app.org_id)`.
-Stage and Prod reads use the app's user-authenticated ConsoleDot session. For
+Use `default_test_user.unleash` to read an evaluated flag in any environment, for example
+`default_test_user.unleash.get_flag("platform.rbac.workspaces", org_id=default_test_user.org_id)`.
+Stage and Prod reads use the user's authenticated ConsoleDot session. For
 Prod, unset a previous Basic auth override or set `DYNACONF_HTTP__DEFAULT_AUTH_TYPE=jwt`.
 The ConsoleDot smoke test reads an existing flag without requiring a particular value:
 
@@ -146,7 +150,7 @@ ENV_FOR_DYNACONF=stage uv run pytest integration_tests/tests/test_unleash.py::te
 ENV_FOR_DYNACONF=prod uv run pytest integration_tests/tests/test_unleash.py::test_console_feature_flag
 ```
 
-In ephemeral, `test_app.unleash` discovers the namespace's Unleash ingress and tokens
+In ephemeral, `default_test_user.unleash` discovers the namespace's Unleash ingress and tokens
 and exposes `create_flag` and `set_flag`. The ephemeral smoke test creates a
 unique dummy flag, enables it, checks its value, and disables it:
 
