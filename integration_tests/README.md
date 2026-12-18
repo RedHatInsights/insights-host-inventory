@@ -79,11 +79,32 @@ For a full ephemeral run, configure [notification email delivery](#notification-
 for the namespace and test recipient.
 
 Stage and Prod use JWT by default; the Stage read-only smoke test also checks certificate auth.
-In ephemeral environments, the suite provisions the configured users once per
-pytest session. The `test_app` fixture discovers service URLs through OpenShift
-and uses password-grant JWT authentication.
+In ephemeral environments, the suite provisions Keycloak users and configures RBAC
+once per pytest session. The `test_app` fixture discovers service URLs through
+OpenShift and uses password-grant JWT authentication.
 If `NAMESPACE` is omitted, the current `oc project` is used. Tests do not change
 the selected project or provision users on stage/prod.
+
+### Ephemeral RBAC users
+
+Use a dedicated test organization. Each user's `rbac` value in the ephemeral
+configuration selects a profile from the
+[Ansible RBAC user catalog](../scripts/rbac-setup/vars/users.yml). This catalog
+defines named roles, custom permissions, and their workspace scopes. Like Stage
+and Prod, the test app checks `platform.rbac.workspaces` and the tenant's opt-in
+state to select the RBAC API. Stage and Prod use the existing grants.
+
+The session setup clears the regular default access group and removes existing
+custom memberships for users with a profile. It assigns grants in one group per
+user. Teardown removes the temporary groups and roles; prior memberships are
+not restored, and the regular default stays empty. The access smoke test compares
+a named role, a custom permission, and a user with no grants. Inventory must be
+deployed with authorization enabled for the test to distinguish those users.
+
+```bash
+ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
+  uv run pytest integration_tests/tests/test_rbac_smoke.py::test_configured_rbac_host_read_access
+```
 
 ### Reporting to Ibutsu
 

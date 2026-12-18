@@ -52,11 +52,19 @@ def config() -> Settings:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ephemeral_users(config: Settings) -> None:
+def ephemeral_users(test_app: TestApp) -> Iterator[None]:
+    config = test_app.config
     if config.current_env.lower() == "ephemeral":
         from iqe_library.users import provision_users_from_config
 
+        from integration_tests.utils.rbac import setup_configured_rbac
+
         provision_users_from_config(config)
+        if any("rbac" in user for user in config.users.values()):
+            with setup_configured_rbac(test_app):
+                yield
+            return
+    yield
 
 
 @pytest.fixture(scope="session")
