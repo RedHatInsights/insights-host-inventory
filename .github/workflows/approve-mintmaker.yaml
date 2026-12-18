@@ -1,5 +1,9 @@
 name: Approve MintMaker updates
 
+# The run name lets the scheduled retry workflow (mintmaker-approval-retry)
+# associate each run with its pull request and exact head commit.
+run-name: "MintMaker approval #${{ github.event.pull_request.number }} @ ${{ github.event.pull_request.head.sha }}"
+
 # Default: dry run. Maintainers must confirm the required-check policy and
 # enable Actions PR reviews before setting APPROVE_MINTMAKER_MODE=approve.
 # The selected approval action needs a PR event; it does not support
