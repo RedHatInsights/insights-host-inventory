@@ -12,9 +12,12 @@ stage:
   non_org_admin_user: insights_inventory_qe_2
   users:
     insights_inventory_qe:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: &stage-primary-username !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: username}
       auth:
         basic:
-          username: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: username}
+          username: *stage-primary-username
           password: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: password}
         jwt:
           refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: refresh_token}
@@ -22,43 +25,324 @@ stage:
         cert:
           cert: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: cert}
           key: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: key}
-      attributes:
-        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
     insights_inventory_qe_2:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe_2, key: org_id}
+        username: &stage-non-admin-username !from_vault {path: secrets/qe/stage/users/insights_inventory_qe_2, key: username}
       auth:
         basic:
-          username: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe_2, key: username}
+          username: *stage-non-admin-username
           password: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe_2, key: password}
         jwt:
           refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: 2-refresh_token}
           grant_type: refresh_token
+    insights_inventory_qe_inv_admin:
       attributes:
-        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe_2, key: org_id}
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-inv-admin"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: inv-admin-refresh_token}
+    insights_inventory_qe_hosts_admin:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-hosts-admin"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: hosts-admin-refresh_token}
+    insights_inventory_qe_hosts_viewer:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-hosts-viewer"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: hosts-viewer-refresh_token}
+    insights_inventory_qe_groups_admin:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-groups-admin"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: groups-admin-refresh_token}
+    insights_inventory_qe_groups_viewer:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-groups-viewer"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: groups-viewer-refresh_token}
+    insights_inventory_qe_staleness_admin:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-staleness-admin"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: staleness-admin-refresh_token}
+    insights_inventory_qe_staleness_viewer:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-staleness-viewer"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: staleness-viewer-refresh_token}
+    insights_inventory_qe_staleness_write:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-staleness-write"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: staleness-write-refresh_token}
+    insights_inventory_qe_hosts_write:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-hosts-write"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: hosts-write-refresh_token}
+    insights_inventory_qe_groups_write:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-groups-write"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: groups-write-refresh_token}
+    insights_inventory_qe_hosts_all:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-hosts-all"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: hosts-all-refresh_token}
+    insights_inventory_qe_groups_all:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-groups-all"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: groups-all-refresh_token}
+    insights_inventory_qe_all_read:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-all-read"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: all-read-refresh_token}
+    insights_inventory_qe_staleness_all:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-staleness-all"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: staleness-all-refresh_token}
+    insights_inventory_qe_stl_adm_hst_adm:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-adm-hst-adm"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: stl-adm-hst-adm-refresh_token}
+    insights_inventory_qe_stl_adm_hst_vwr:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-adm-hst-vwr"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: stl-adm-hst-vwr-refresh_token}
+    insights_inventory_qe_stl_vwr_hst_adm:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-vwr-hst-adm"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: stl-vwr-hst-adm-refresh_token}
+    insights_inventory_qe_stl_vwr_hst_vwr:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-vwr-hst-vwr"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: stl-vwr-hst-vwr-refresh_token}
+    insights_inventory_qe_stl_wrt_hst_wrt:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-wrt-hst-wrt"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: stl-wrt-hst-wrt-refresh_token}
+    insights_inventory_qe_no_perms:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-no-perms"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: no-perms-refresh_token}
 
 prod:
   default_user: insights_inventory_qe
   non_org_admin_user: insights_inventory_qe_2
   users:
     insights_inventory_qe:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: &prod-primary-username !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: username}
       auth:
         basic:
-          username: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: username}
+          username: *prod-primary-username
           password: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: password}
         jwt:
           refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: refresh_token}
           grant_type: refresh_token
-      attributes:
-        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
     insights_inventory_qe_2:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: org_id}
+        username: &prod-non-admin-username !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: username}
       auth:
         basic:
-          username: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: username}
+          username: *prod-non-admin-username
           password: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: password}
         jwt:
           refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: 2-refresh_token}
           grant_type: refresh_token
+    insights_inventory_qe_inv_admin:
       attributes:
-        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: org_id}
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-inv-admin"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: inv-admin-refresh_token}
+    insights_inventory_qe_hosts_admin:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-hosts-admin"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: hosts-admin-refresh_token}
+    insights_inventory_qe_hosts_viewer:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-hosts-viewer"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: hosts-viewer-refresh_token}
+    insights_inventory_qe_groups_admin:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-groups-admin"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: groups-admin-refresh_token}
+    insights_inventory_qe_groups_viewer:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-groups-viewer"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: groups-viewer-refresh_token}
+    insights_inventory_qe_staleness_admin:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-staleness-admin"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: staleness-admin-refresh_token}
+    insights_inventory_qe_staleness_viewer:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-staleness-viewer"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: staleness-viewer-refresh_token}
+    insights_inventory_qe_staleness_write:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-staleness-write"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: staleness-write-refresh_token}
+    insights_inventory_qe_hosts_write:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-hosts-write"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: hosts-write-refresh_token}
+    insights_inventory_qe_groups_write:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-groups-write"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: groups-write-refresh_token}
+    insights_inventory_qe_hosts_all:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-hosts-all"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: hosts-all-refresh_token}
+    insights_inventory_qe_groups_all:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-groups-all"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: groups-all-refresh_token}
+    insights_inventory_qe_all_read:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-all-read"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: all-read-refresh_token}
+    insights_inventory_qe_staleness_all:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-staleness-all"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: staleness-all-refresh_token}
+    insights_inventory_qe_stl_adm_hst_adm:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-adm-hst-adm"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: stl-adm-hst-adm-refresh_token}
+    insights_inventory_qe_stl_adm_hst_vwr:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-adm-hst-vwr"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: stl-adm-hst-vwr-refresh_token}
+    insights_inventory_qe_stl_vwr_hst_adm:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-vwr-hst-adm"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: stl-vwr-hst-adm-refresh_token}
+    insights_inventory_qe_stl_vwr_hst_vwr:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-vwr-hst-vwr"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: stl-vwr-hst-vwr-refresh_token}
+    insights_inventory_qe_stl_wrt_hst_wrt:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-stl-wrt-hst-wrt"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: stl-wrt-hst-wrt-refresh_token}
+    insights_inventory_qe_no_perms:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: org_id}
+        username: "@format {this.users.insights_inventory_qe.attributes.username}-no-perms"
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: no-perms-refresh_token}
 
 ephemeral:
   default_user: insights_inventory_qe
@@ -67,16 +351,8 @@ ephemeral:
     default_auth_type: jwt
   users:
     insights_inventory_qe:
-      auth:
-        basic:
-          username: &primary-user-username insights_inventory_qe
-          password: &primary-user-password some_password
-        jwt:
-          grant_type: password
-          username: *primary-user-username
-          password: *primary-user-password
-          scope: openid
       attributes:
+        username: &primary-user-username insights_inventory_qe
         type: User
         account_number: &primary-user-account "012345"
         org_id: &primary-user-org "12345"
@@ -88,6 +364,15 @@ ephemeral:
         is_org_admin: true
         is_internal: false
         locale: en_US
+      auth:
+        basic:
+          username: *primary-user-username
+          password: &primary-user-password some_password
+        jwt:
+          grant_type: password
+          username: *primary-user-username
+          password: *primary-user-password
+          scope: openid
       entitlements:
         hybrid_cloud:
           is_entitled: true
@@ -102,27 +387,272 @@ ephemeral:
         settings:
           is_entitled: true
     insights_inventory_qe_2:
-      auth:
-        basic:
-          username: &non-admin-username insights_inventory_qe_2
-          password: *primary-user-password
-        jwt:
-          grant_type: password
-          username: *non-admin-username
-          password: *primary-user-password
-          scope: openid
       attributes:
-        type: User
-        account_number: *primary-user-account
-        org_id: *primary-user-org
+        <<: &rbac-user-attributes
+          type: User
+          account_number: *primary-user-account
+          org_id: *primary-user-org
+          first_name: Insights
+          is_active: true
+          is_org_admin: false
+          is_internal: false
+          locale: en_US
+        username: &non-admin-username insights_inventory_qe_2
         user_id: "98999"
         email: insights_inventory_qe_2@redhat.com
-        first_name: Insights
         last_name: Inventory 2
-        is_active: true
-        is_org_admin: false
-        is_internal: false
-        locale: en_US
-      entitlements:
+      auth:
+        basic:
+          username: *non-admin-username
+          password: *primary-user-password
+        jwt:
+          <<: &rbac-user-jwt
+            grant_type: password
+            password: *primary-user-password
+            scope: openid
+          username: *non-admin-username
+      entitlements: &non-admin-entitlements
         insights:
           is_entitled: true
+      rbac: "2"
+    # RBAC profile names are suffixes from scripts/rbac-setup/vars/users.yml.
+    insights_inventory_qe_inv_admin:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &inv-admin insights_inventory_qe-inv-admin
+        user_id: "70001"
+        email: insights_inventory_qe_inv_admin@example.com
+        last_name: Inventory Admin
+      auth:
+        basic: {username: *inv-admin, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *inv-admin}
+      entitlements: *non-admin-entitlements
+      rbac: inv-admin
+    insights_inventory_qe_hosts_admin:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &hosts-admin insights_inventory_qe-hosts-admin
+        user_id: "70002"
+        email: insights_inventory_qe_hosts_admin@example.com
+        last_name: Hosts Admin
+      auth:
+        basic: {username: *hosts-admin, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *hosts-admin}
+      entitlements: *non-admin-entitlements
+      rbac: hosts-admin
+    insights_inventory_qe_hosts_viewer:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &hosts-viewer insights_inventory_qe-hosts-viewer
+        user_id: "70003"
+        email: insights_inventory_qe_hosts_viewer@example.com
+        last_name: Hosts Viewer
+      auth:
+        basic: {username: *hosts-viewer, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *hosts-viewer}
+      entitlements: *non-admin-entitlements
+      rbac: hosts-viewer
+    insights_inventory_qe_groups_admin:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &groups-admin insights_inventory_qe-groups-admin
+        user_id: "70004"
+        email: insights_inventory_qe_groups_admin@example.com
+        last_name: Groups Admin
+      auth:
+        basic: {username: *groups-admin, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *groups-admin}
+      entitlements: *non-admin-entitlements
+      rbac: groups-admin
+    insights_inventory_qe_groups_viewer:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &groups-viewer insights_inventory_qe-groups-viewer
+        user_id: "70005"
+        email: insights_inventory_qe_groups_viewer@example.com
+        last_name: Groups Viewer
+      auth:
+        basic: {username: *groups-viewer, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *groups-viewer}
+      entitlements: *non-admin-entitlements
+      rbac: groups-viewer
+    insights_inventory_qe_staleness_admin:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &staleness-admin insights_inventory_qe-staleness-admin
+        user_id: "70006"
+        email: insights_inventory_qe_staleness_admin@example.com
+        last_name: Staleness Admin
+      auth:
+        basic: {username: *staleness-admin, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *staleness-admin}
+      entitlements: *non-admin-entitlements
+      rbac: staleness-admin
+    insights_inventory_qe_staleness_viewer:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &staleness-viewer insights_inventory_qe-staleness-viewer
+        user_id: "70007"
+        email: insights_inventory_qe_staleness_viewer@example.com
+        last_name: Staleness Viewer
+      auth:
+        basic: {username: *staleness-viewer, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *staleness-viewer}
+      entitlements: *non-admin-entitlements
+      rbac: staleness-viewer
+    insights_inventory_qe_staleness_write:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &staleness-write insights_inventory_qe-staleness-write
+        user_id: "70008"
+        email: insights_inventory_qe_staleness_write@example.com
+        last_name: Staleness Write
+      auth:
+        basic: {username: *staleness-write, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *staleness-write}
+      entitlements: *non-admin-entitlements
+      rbac: staleness-write
+    insights_inventory_qe_hosts_write:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &hosts-write insights_inventory_qe-hosts-write
+        user_id: "70009"
+        email: insights_inventory_qe_hosts_write@example.com
+        last_name: Hosts Write
+      auth:
+        basic: {username: *hosts-write, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *hosts-write}
+      entitlements: *non-admin-entitlements
+      rbac: hosts-write
+    insights_inventory_qe_groups_write:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &groups-write insights_inventory_qe-groups-write
+        user_id: "70010"
+        email: insights_inventory_qe_groups_write@example.com
+        last_name: Groups Write
+      auth:
+        basic: {username: *groups-write, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *groups-write}
+      entitlements: *non-admin-entitlements
+      rbac: groups-write
+    insights_inventory_qe_hosts_all:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &hosts-all insights_inventory_qe-hosts-all
+        user_id: "70011"
+        email: insights_inventory_qe_hosts_all@example.com
+        last_name: Hosts All
+      auth:
+        basic: {username: *hosts-all, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *hosts-all}
+      entitlements: *non-admin-entitlements
+      rbac: hosts-all
+    insights_inventory_qe_groups_all:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &groups-all insights_inventory_qe-groups-all
+        user_id: "70012"
+        email: insights_inventory_qe_groups_all@example.com
+        last_name: Groups All
+      auth:
+        basic: {username: *groups-all, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *groups-all}
+      entitlements: *non-admin-entitlements
+      rbac: groups-all
+    insights_inventory_qe_all_read:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &all-read insights_inventory_qe-all-read
+        user_id: "70013"
+        email: insights_inventory_qe_all_read@example.com
+        last_name: All Read
+      auth:
+        basic: {username: *all-read, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *all-read}
+      entitlements: *non-admin-entitlements
+      rbac: all-read
+    insights_inventory_qe_staleness_all:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &staleness-all insights_inventory_qe-staleness-all
+        user_id: "70014"
+        email: insights_inventory_qe_staleness_all@example.com
+        last_name: Staleness All
+      auth:
+        basic: {username: *staleness-all, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *staleness-all}
+      entitlements: *non-admin-entitlements
+      rbac: staleness-all
+    insights_inventory_qe_stl_adm_hst_adm:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &stl-adm-hst-adm insights_inventory_qe-stl-adm-hst-adm
+        user_id: "70015"
+        email: insights_inventory_qe_stl_adm_hst_adm@example.com
+        last_name: Staleness Admin and Hosts Admin
+      auth:
+        basic: {username: *stl-adm-hst-adm, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *stl-adm-hst-adm}
+      entitlements: *non-admin-entitlements
+      rbac: stl-adm-hst-adm
+    insights_inventory_qe_stl_adm_hst_vwr:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &stl-adm-hst-vwr insights_inventory_qe-stl-adm-hst-vwr
+        user_id: "70016"
+        email: insights_inventory_qe_stl_adm_hst_vwr@example.com
+        last_name: Staleness Admin and Hosts Viewer
+      auth:
+        basic: {username: *stl-adm-hst-vwr, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *stl-adm-hst-vwr}
+      entitlements: *non-admin-entitlements
+      rbac: stl-adm-hst-vwr
+    insights_inventory_qe_stl_vwr_hst_adm:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &stl-vwr-hst-adm insights_inventory_qe-stl-vwr-hst-adm
+        user_id: "70017"
+        email: insights_inventory_qe_stl_vwr_hst_adm@example.com
+        last_name: Staleness Viewer and Hosts Admin
+      auth:
+        basic: {username: *stl-vwr-hst-adm, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *stl-vwr-hst-adm}
+      entitlements: *non-admin-entitlements
+      rbac: stl-vwr-hst-adm
+    insights_inventory_qe_stl_vwr_hst_vwr:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &stl-vwr-hst-vwr insights_inventory_qe-stl-vwr-hst-vwr
+        user_id: "70018"
+        email: insights_inventory_qe_stl_vwr_hst_vwr@example.com
+        last_name: Staleness Viewer and Hosts Viewer
+      auth:
+        basic: {username: *stl-vwr-hst-vwr, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *stl-vwr-hst-vwr}
+      entitlements: *non-admin-entitlements
+      rbac: stl-vwr-hst-vwr
+    insights_inventory_qe_stl_wrt_hst_wrt:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &stl-wrt-hst-wrt insights_inventory_qe-stl-wrt-hst-wrt
+        user_id: "70019"
+        email: insights_inventory_qe_stl_wrt_hst_wrt@example.com
+        last_name: Staleness Write and Hosts Write
+      auth:
+        basic: {username: *stl-wrt-hst-wrt, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *stl-wrt-hst-wrt}
+      entitlements: *non-admin-entitlements
+      rbac: stl-wrt-hst-wrt
+    insights_inventory_qe_no_perms:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &no-perms insights_inventory_qe-no-perms
+        user_id: "70020"
+        email: insights_inventory_qe_no_perms@example.com
+        last_name: No Permissions
+      auth:
+        basic: {username: *no-perms, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *no-perms}
+      entitlements: *non-admin-entitlements
+      rbac: no-perms
