@@ -50,11 +50,11 @@
       ]
     },
     {
-      "description": "Keep Python dependency PR volume consistent with the former Dependabot limit",
+      "description": "Raise the Python dependency PR limit now that approvals are automated",
       "matchManagers": [
         "pep621"
       ],
-      "prConcurrentLimit": 3,
+      "prConcurrentLimit": 10,
       "addLabels": [
         "dependencies"
       ]
