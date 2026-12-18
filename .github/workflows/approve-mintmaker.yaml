@@ -1,0 +1,101 @@
+name: Approve MintMaker updates
+
+# Default: dry run. Maintainers must confirm the required-check policy and
+# enable Actions PR reviews before setting APPROVE_MINTMAKER_MODE=approve.
+# The selected approval action needs a PR event; it does not support
+# workflow_run, scheduled scans, or workflow_dispatch PR-number inputs.
+on:
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+
+# New commits or label changes cancel the old evaluation of this PR.
+concurrency:
+  group: approve-mintmaker-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    if: >-
+      github.event.pull_request.user.login == 'red-hat-konflux[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.gate.outputs.eligible }}
+    steps:
+      - name: Checkout trusted gate and tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Never check out the PR head or its test-merge revision.
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Test the eligibility gate
+        run: node --test .github/scripts/approve-mintmaker.test.mjs
+
+      - name: Wait for required checks only
+        id: gate
+        run: node .github/scripts/approve-mintmaker.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          APPROVE_MODE: ${{ vars.APPROVE_MINTMAKER_MODE == 'approve' && 'approve' || 'dry-run' }}
+          # Bounded wait for GitHub and external Konflux checks. After a
+          # timeout/failure, rerun this PR's workflow from the Actions UI.
+          WAIT_TIMEOUT_SECONDS: "3600"
+          CHECK_INTERVAL_SECONDS: "120"
+
+  approve:
+    needs: gate
+    if: >-
+      needs.gate.outputs.eligible == 'true' &&
+      vars.APPROVE_MINTMAKER_MODE == 'approve'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: write
+    steps:
+      - name: Checkout trusted gate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Recheck eligibility and current head immediately before approval
+        id: recheck
+        run: node .github/scripts/approve-mintmaker.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          APPROVE_MODE: approve
+          WAIT_TIMEOUT_SECONDS: "0"
+
+      - name: Approve bot-only PR
+        if: steps.recheck.outputs.eligible == 'true'
+        uses: dfodeker/auto-approve-PRs@cdd5ffd99d2f5547b30c1a806850c5e4bd173c9f # v1.0.1
+        with:
+          github-token: ${{ github.token }}
+          allowed-bot-logins: "red-hat-konflux[bot],insights-inventory-bot[bot]"
+          require-pr-author-is-bot: "true"
+          skip-drafts: "true"
+          skip-forks: "true"
+
+# Limitation: the pinned action has no expected-head/commit_id input. The
+# recheck and concurrency control reduce, but cannot eliminate, a push race
+# between the gate and review submission. GitHub-required checks and stale
+# approval dismissal remain essential merge protections.
