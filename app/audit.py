@@ -36,6 +36,7 @@ _SAFE_AUDIT_REASONS = frozenset(
         "host_data_validation_failed",
         "host_not_found",
         "ingestion_failed",
+        "interrupted",
         "invalid_credentials",
         "invalid_export_request",
         "invalid_host_data",
@@ -80,6 +81,26 @@ class AuditContext:
     user_ip: str | None = None
     trace_id: str | None = None
     span_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AuditEvent:
+    """A scalar event snapshot that can be emitted after its transaction finishes."""
+
+    action: str
+    resource_type: str
+    resource_id: str | UUID | None
+    context: AuditContext
+
+    def emit(self, outcome: Literal["success", "failure"], *, reason: str | None = None) -> None:
+        log_audit_event(
+            action=self.action,
+            resource_type=self.resource_type,
+            resource_id=self.resource_id,
+            outcome=outcome,
+            context=self.context,
+            reason=reason,
+        )
 
 
 def capture_audit_context(
