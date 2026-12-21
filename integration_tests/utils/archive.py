@@ -11,11 +11,10 @@ from iqe_library.archive import prepare_archive
 from requests import Response
 from requests.exceptions import HTTPError
 
+from integration_tests import TEST_RESOURCE_PREFIX
 from integration_tests.utils.user import TestUser
 
 logger = logging.getLogger(__name__)
-
-TEST_HOST_FQDN_PREFIX = "hbi-test"
 
 
 class ArchiveUploadError(Exception):
@@ -95,7 +94,7 @@ class ArchiveUploader:
         source_archive: str | Path = DEFAULT_ARCHIVE,
         wait_for_created: bool = True,
     ) -> HostArchiveData:
-        host_data = host_data or HostArchiveData.random(fqdn_prefix=TEST_HOST_FQDN_PREFIX)
+        host_data = host_data or HostArchiveData.random(fqdn_prefix=TEST_RESOURCE_PREFIX)
         archive = prepare_archive(host_data, source_archive)
 
         try:
@@ -113,6 +112,11 @@ class ArchiveUploader:
             self.wait_for_host_created(host_data.insights_id)
 
         return host_data
+
+    def create_hosts(self, count: int) -> list[dict[str, Any]]:
+        """Upload all the archives first, then wait for and return the created hosts."""
+        hosts = [self.create_host(wait_for_created=False) for _ in range(count)]
+        return [self.wait_for_host_created(host.insights_id) for host in hosts]
 
     def wait_for_host_created(
         self, insights_id: str, *, retries: int = 100, timeout: float = 0.5, suppress_403: bool = True

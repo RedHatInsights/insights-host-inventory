@@ -38,9 +38,10 @@ def test_list_hosts(default_user: TestUser) -> None:
 
 The session-scoped `default_user` and `default_user_cert` fixtures each manage
 their own HTTP session. Use `default_user_cert` for certificate authentication
-as the same configured user in Stage or Prod. For other users or authentication
-modes, use the `build_test_user(config, user=..., auth_type=...)` context manager
-with credentials defined in the configuration.
+as the same configured user in Stage or Prod. The session-scoped `secondary_user`
+fixture uses the configured default auth mode for the secondary test organization,
+when configured. For other users or authentication modes, use the
+`build_test_user(config, user=..., auth_type=...)` context manager.
 
 Run static checks without contacting live services:
 
@@ -60,12 +61,12 @@ uv run pytest integration_tests
 uv run pytest integration_tests/tests/test_smoke.py::test_hosts_status_code
 ```
 
-The full suite includes tests that create hosts. At session teardown, the
-`cleanup_test_hosts` fixture uses `default_user`'s org-admin session to send
-`DELETE /hosts?hostname_or_id=hbi-test`. Inventory matches FQDNs and display names
-containing `hbi-test`, case-insensitively. This includes hosts left by earlier
-sessions and applies even when only the authentication smoke test is selected.
-Use a dedicated test organization.
+At session teardown, the `cleanup_test_resources` fixture cleans up the default
+and configured secondary test organizations. It deletes hosts whose FQDNs or
+display names contain `hbi-test` and workspaces whose names start with
+`hbi-test`, case-insensitively. This includes resources left by earlier sessions
+and applies even when only the authentication smoke test is selected. Use
+dedicated test organizations.
 
 ### Selecting an Environment
 
@@ -81,7 +82,12 @@ ENV_FOR_DYNACONF=ephemeral NAMESPACE=ephemeral-example \
   uv run pytest integration_tests
 ```
 
-Stage and Prod use JWT by default; the Stage authentication smoke test also checks certificate auth.
+Stage and Prod use JWT for user authentication; Basic auth is disabled in both
+environments. The Stage smoke test and the Insights client cache tests use
+`default_user_cert` for certificate requests. The cache tests skip in ephemeral.
+Workspace endpoints, including cleanup, require user authentication.
+
+The ephemeral workspace type checks require a Kessel-backed deployment.
 In ephemeral environments, the suite uses `oc` to discover the gateway, SSO, and
 Keycloak admin credentials. It provisions the configured users and applies RBAC
 grants once per pytest session. The `default_user` fixture uses password-grant JWT

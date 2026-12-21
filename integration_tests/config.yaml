@@ -10,6 +10,7 @@ default:
 stage:
   default_user: insights_inventory_qe
   non_org_admin_user: insights_inventory_qe_2
+  secondary_user: insights_qa
   users:
     insights_inventory_qe:
       attributes:
@@ -176,10 +177,17 @@ stage:
       auth:
         jwt:
           refresh_token: !from_vault {path: secrets/qe/stage/users/insights_inventory_qe, key: no-perms-refresh_token}
+    insights_qa:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/stage/users/insights_qa, key: org_id}
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/stage/users/insights_qa, key: refresh_token}
 
 prod:
   default_user: insights_inventory_qe
   non_org_admin_user: insights_inventory_qe_2
+  secondary_user: insights_qa
   users:
     insights_inventory_qe:
       attributes:
@@ -346,10 +354,17 @@ prod:
       auth:
         jwt:
           refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: no-perms-refresh_token}
+    insights_qa:
+      attributes:
+        org_id: !from_vault {path: secrets/qe/prod/users/insights_qa, key: org_id}
+      auth:
+        jwt:
+          refresh_token: !from_vault {path: secrets/qe/prod/users/insights_qa, key: refresh_token}
 
 ephemeral:
   default_user: insights_inventory_qe
   non_org_admin_user: insights_inventory_qe_2
+  secondary_user: insights_qa
   http:
     default_auth_type: jwt
   users:
@@ -659,3 +674,17 @@ ephemeral:
         jwt: {<<: *rbac-user-jwt, username: *no-perms}
       entitlements: *non-admin-entitlements
       rbac: no-perms
+    insights_qa:
+      attributes:
+        <<: *rbac-user-attributes
+        username: &secondary-username insights_qa
+        account_number: "023456"
+        org_id: "23456"
+        user_id: "234561"
+        email: insights_qa@example.com
+        last_name: QA
+        is_org_admin: true
+      auth:
+        basic: {username: *secondary-username, password: *primary-user-password}
+        jwt: {<<: *rbac-user-jwt, username: *secondary-username}
+      entitlements: *non-admin-entitlements

@@ -17,7 +17,7 @@ from iqe_library.archive import HostArchiveData
 from iqe_library.email import GmailClient
 from iqe_library.email import create_gmail_client
 
-from integration_tests.utils.archive import TEST_HOST_FQDN_PREFIX
+from integration_tests import TEST_RESOURCE_PREFIX
 from integration_tests.utils.email import wait_for_email
 from integration_tests.utils.user import TestUser
 
@@ -80,7 +80,7 @@ def deletion_notifications(default_user: TestUser, email_endpoint: str | None) -
 @contextmanager
 def _tagged_host(upload_user: TestUser, default_user: TestUser) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
     data = HostArchiveData.random(
-        fqdn_prefix=TEST_HOST_FQDN_PREFIX,
+        fqdn_prefix=TEST_RESOURCE_PREFIX,
         insights_id=str(uuid4()),
         subscription_manager_id=str(uuid4()),
         tags=TAGS,

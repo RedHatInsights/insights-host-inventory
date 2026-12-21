@@ -1,12 +1,16 @@
 import json
 from collections.abc import Iterator
+from time import monotonic
 from time import sleep
 from typing import Any
 
 from requests import Response
+from requests.exceptions import HTTPError
 from requests.exceptions import JSONDecodeError
 
 from integration_tests.utils.user import TestUser
+
+MAX_PAGE_SIZE = 100
 
 
 def _non_null_params(**kwargs: Any) -> dict[str, Any]:
@@ -72,6 +76,7 @@ class InventoryAPI:
         last_check_in_start: str | None = None,
         last_check_in_end: str | None = None,
         group_name: list[str] | None = None,
+        workspace_name: list[str] | None = None,
         group_id: list[str] | None = None,
         branch_id: str | None = None,
         per_page: int | None = None,
@@ -104,6 +109,7 @@ class InventoryAPI:
             last_check_in_start=last_check_in_start,
             last_check_in_end=last_check_in_end,
             group_name=group_name,
+            workspace_name=workspace_name,
             group_id=group_id,
             branch_id=branch_id,
             per_page=per_page,
@@ -134,6 +140,7 @@ class InventoryAPI:
         last_check_in_start: str | None = None,
         last_check_in_end: str | None = None,
         group_name: list[str] | None = None,
+        workspace_name: list[str] | None = None,
         group_id: list[str] | None = None,
         branch_id: str | None = None,
         per_page: int | None = None,
@@ -165,6 +172,7 @@ class InventoryAPI:
             last_check_in_start=last_check_in_start,
             last_check_in_end=last_check_in_end,
             group_name=group_name,
+            workspace_name=workspace_name,
             group_id=group_id,
             branch_id=branch_id,
             per_page=per_page,
@@ -431,3 +439,219 @@ class InventoryAPI:
         )
         response.raise_for_status()
         return response.json()
+
+    def get_workspace_list_response(
+        self,
+        *,
+        name: str | None = None,
+        workspace_type: str | None = None,
+        per_page: int | None = None,
+        page: int | None = None,
+        order_by: str | None = None,
+        order_how: str | None = None,
+    ) -> Response:
+        """Send a GET request to /groups and return the raw response."""
+        params = _non_null_params(
+            name=name,
+            group_type=workspace_type,
+            per_page=per_page,
+            page=page,
+            order_by=order_by,
+            order_how=order_how,
+        )
+        return self._request("GET", "/groups", params=params)
+
+    def get_workspace_list(
+        self,
+        *,
+        name: str | None = None,
+        workspace_type: str | None = None,
+        per_page: int | None = None,
+        page: int | None = None,
+        order_by: str | None = None,
+        order_how: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Get the workspaces on the requested page, raising on failure."""
+        response = self.get_workspace_list_response(
+            name=name,
+            workspace_type=workspace_type,
+            per_page=per_page,
+            page=page,
+            order_by=order_by,
+            order_how=order_how,
+        )
+        response.raise_for_status()
+        return response.json()["results"]
+
+    def get_all_workspaces(
+        self, *, name: str | None = None, workspace_type: str | None = None
+    ) -> list[dict[str, Any]]:
+        """List workspaces matching the filters across all pages."""
+        workspaces: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            response = self.get_workspace_list_response(
+                name=name, workspace_type=workspace_type, per_page=MAX_PAGE_SIZE, page=page
+            )
+            response.raise_for_status()
+            data = response.json()
+            workspaces.extend(data["results"])
+            if page * MAX_PAGE_SIZE >= data["total"]:
+                return workspaces
+            page += 1
+
+    def get_workspaces_by_id_response(
+        self,
+        workspace_id_list: list[str],
+        *,
+        per_page: int | None = None,
+        page: int | None = None,
+        order_by: str | None = None,
+        order_how: str | None = None,
+    ) -> Response:
+        """Send a GET request to /groups/{group_id_list} and return the raw response."""
+        workspace_ids = ",".join(workspace_id_list)
+        params = _non_null_params(per_page=per_page, page=page, order_by=order_by, order_how=order_how)
+        return self._request("GET", f"/groups/{workspace_ids}", params=params)
+
+    def get_workspaces_by_id(
+        self,
+        workspace_id_list: list[str],
+        *,
+        per_page: int | None = None,
+        page: int | None = None,
+        order_by: str | None = None,
+        order_how: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Get a page of workspaces by ID, raising on failure."""
+        response = self.get_workspaces_by_id_response(
+            workspace_id_list, per_page=per_page, page=page, order_by=order_by, order_how=order_how
+        )
+        response.raise_for_status()
+        return response.json()["results"]
+
+    def create_workspace_response(self, body: dict[str, Any]) -> Response:
+        """Send a POST request to /groups and return the raw response."""
+        return self._request("POST", "/groups", json=body)
+
+    def create_workspace(
+        self, name: str, host_ids: list[str] | None = None, *, wait_for_created: bool = True
+    ) -> dict[str, Any]:
+        """Create a workspace and wait for its name and membership to be visible."""
+        response = self.create_workspace_response(_non_null_params(name=name, host_ids=host_ids))
+        response.raise_for_status()
+        workspace = response.json()
+        if wait_for_created:
+            self.wait_for_workspace(workspace["id"], name.strip(), host_ids=host_ids or [])
+        return workspace
+
+    def patch_workspace_response(self, workspace_id: str, body: dict[str, Any]) -> Response:
+        """Send a PATCH request to /groups/{group_id} and return the raw response."""
+        return self._request("PATCH", f"/groups/{workspace_id}", json=body)
+
+    def patch_workspace(
+        self,
+        workspace_id: str,
+        *,
+        name: str | None = None,
+        host_ids: list[str] | None = None,
+        wait_for_updated: bool = True,
+    ) -> dict[str, Any]:
+        """Patch a workspace and wait for its updated data to be visible."""
+        response = self.patch_workspace_response(workspace_id, _non_null_params(name=name, host_ids=host_ids))
+        response.raise_for_status()
+        workspace = response.json()
+        if wait_for_updated:
+            expected_name = name.strip() if name is not None else workspace["name"]
+            self.wait_for_workspace(workspace_id, expected_name, host_ids=host_ids, host_count=workspace["host_count"])
+        return workspace
+
+    def delete_workspaces_response(self, workspace_id_list: list[str]) -> Response:
+        """Send a DELETE request to /groups/{group_id_list} and return the raw response."""
+        workspace_ids = ",".join(workspace_id_list)
+        return self._request("DELETE", f"/groups/{workspace_ids}")
+
+    def delete_workspaces(self, workspace_id_list: list[str]) -> None:
+        """Delete the specified workspaces, raising on failure."""
+        self.delete_workspaces_response(workspace_id_list).raise_for_status()
+
+    def add_hosts_to_workspace_response(self, workspace_id: str, body: list[str] | dict[str, str]) -> Response:
+        """Send a POST request to /groups/{group_id}/hosts and return the raw response."""
+        return self._request("POST", f"/groups/{workspace_id}/hosts", json=body)
+
+    def add_hosts_to_workspace(
+        self, workspace_id: str, host_id_list: list[str], *, wait_for_updated: bool = True
+    ) -> dict[str, Any]:
+        """Add hosts to a workspace and wait for its updated host count to be visible."""
+        response = self.add_hosts_to_workspace_response(workspace_id, host_id_list)
+        response.raise_for_status()
+        workspace = response.json()
+        if wait_for_updated:
+            self.wait_for_workspace(workspace_id, workspace["name"], host_count=workspace["host_count"])
+        return workspace
+
+    def remove_hosts_from_workspace_response(self, workspace_id: str, host_id_list: list[str]) -> Response:
+        """Send a DELETE request to /groups/{group_id}/hosts/{host_id_list} and return the raw response."""
+        host_ids = ",".join(host_id_list)
+        return self._request("DELETE", f"/groups/{workspace_id}/hosts/{host_ids}")
+
+    def remove_hosts_from_workspace(self, workspace_id: str, host_id_list: list[str]) -> None:
+        """Remove the specified hosts from a workspace, raising on failure."""
+        self.remove_hosts_from_workspace_response(workspace_id, host_id_list).raise_for_status()
+
+    def remove_hosts_from_workspaces_response(self, host_id_list: list[str]) -> Response:
+        """Send a DELETE request to /groups/hosts/{host_id_list} and return the raw response."""
+        host_ids = ",".join(host_id_list)
+        return self._request("DELETE", f"/groups/hosts/{host_ids}")
+
+    def remove_hosts_from_workspaces(self, host_id_list: list[str]) -> None:
+        """Remove the specified hosts from their workspaces, raising on failure."""
+        self.remove_hosts_from_workspaces_response(host_id_list).raise_for_status()
+
+    def wait_for_workspace(
+        self,
+        workspace_id: str,
+        name: str,
+        *,
+        host_ids: list[str] | None = None,
+        host_count: int | None = None,
+    ) -> None:
+        """Wait for the workspace and its name-based host lookup to agree with the expected data."""
+        expected_ids = set(host_ids) if host_ids is not None else None
+        if expected_ids is not None:
+            host_count = len(expected_ids)
+
+        deadline = monotonic() + 30
+        while True:
+            response = self.get_workspaces_by_id_response([workspace_id])
+            if response.status_code != 404:
+                response.raise_for_status()
+                (workspace,) = response.json()["results"]
+                if (
+                    workspace["id"] == workspace_id
+                    and workspace["name"] == name
+                    and (host_count is None or workspace["host_count"] == host_count)
+                    and self._workspace_members_match(name, workspace["host_count"], expected_ids)
+                ):
+                    return
+            if monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Workspace {workspace_id} did not reach name={name!r}, host_count={host_count}, "
+                    f"host_ids={host_ids!r}. Last workspace response: {response.text}"
+                )
+            sleep(0.5)
+
+    def _workspace_members_match(self, name: str, host_count: int, expected_ids: set[str] | None) -> bool:
+        actual_ids: set[str] = set()
+        # Check one page beyond a full expected page to catch extra members.
+        for page in range(1, host_count // MAX_PAGE_SIZE + 2):
+            try:
+                hosts = self.get_host_list(workspace_name=[name], page=page, per_page=MAX_PAGE_SIZE)
+            except HTTPError as error:
+                if page == 1 or error.response is None or error.response.status_code != 404:
+                    raise
+                break
+            actual_ids.update(host["id"] for host in hosts)
+            if len(hosts) < MAX_PAGE_SIZE:
+                break
+        return len(actual_ids) == host_count and (expected_ids is None or actual_ids == expected_ids)

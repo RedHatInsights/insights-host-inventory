@@ -2,6 +2,7 @@ import os
 import re
 from collections.abc import Generator
 from collections.abc import Iterator
+from itertools import batched
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,8 @@ from dynaconf.base import Settings
 from iqe_library.config import load_config
 from pytest import Config as PytestConfig
 
-from integration_tests.utils.archive import TEST_HOST_FQDN_PREFIX
+from integration_tests import TEST_RESOURCE_PREFIX
+from integration_tests.utils.rest_api import MAX_PAGE_SIZE
 from integration_tests.utils.user import TestUser
 from integration_tests.utils.user import build_test_user
 
@@ -67,17 +69,44 @@ def ephemeral_users(default_user: TestUser) -> Iterator[None]:
     yield
 
 
+def _delete_test_resources(user: TestUser) -> None:
+    api = user.hbi_api
+    api.delete_hosts(hostname_or_id=TEST_RESOURCE_PREFIX)
+    workspace_ids = [
+        workspace["id"]
+        for workspace in api.get_all_workspaces(name=TEST_RESOURCE_PREFIX)
+        if workspace["name"].casefold().startswith(TEST_RESOURCE_PREFIX)
+    ]
+    for batch in batched(workspace_ids, MAX_PAGE_SIZE, strict=False):
+        api.delete_workspaces(list(batch))
+
+
 @pytest.fixture(scope="session", autouse=True)
-def cleanup_test_hosts(default_user: TestUser) -> Iterator[None]:
-    """Delete matching test hosts at session teardown."""
+def cleanup_test_resources(default_user: TestUser, secondary_user: TestUser | None) -> Iterator[None]:
+    """Delete matching hosts and workspaces in the configured test accounts."""
     yield
-    default_user.hbi_api.delete_hosts(hostname_or_id=TEST_HOST_FQDN_PREFIX)
+    try:
+        _delete_test_resources(default_user)
+    finally:
+        if secondary_user is not None:
+            _delete_test_resources(secondary_user)
 
 
 @pytest.fixture(scope="session")
 def default_user(config: Settings) -> Iterator[TestUser]:
     with build_test_user(config) as test_user:
         yield test_user
+
+
+@pytest.fixture(scope="session")
+def secondary_user(default_user: TestUser) -> Iterator[TestUser | None]:
+    config = default_user.config
+    if username := config.get("secondary_user"):
+        with build_test_user(config, user=username) as test_user:
+            assert test_user.org_id != default_user.org_id
+            yield test_user
+    else:
+        yield None
 
 
 @pytest.fixture(scope="session")
