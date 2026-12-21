@@ -52,8 +52,8 @@ def config() -> Settings:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ephemeral_users(default_test_user: TestUser) -> Iterator[None]:
-    config = default_test_user.config
+def ephemeral_users(default_user: TestUser) -> Iterator[None]:
+    config = default_user.config
     if config.current_env.lower() == "ephemeral":
         from iqe_library.users import provision_users_from_config
 
@@ -61,20 +61,28 @@ def ephemeral_users(default_test_user: TestUser) -> Iterator[None]:
 
         provision_users_from_config(config)
         if any("rbac" in user for user in config.users.values()):
-            with setup_configured_rbac(default_test_user):
+            with setup_configured_rbac(default_user):
                 yield
             return
     yield
 
 
 @pytest.fixture(scope="session", autouse=True)
-def cleanup_test_hosts(default_test_user: TestUser) -> Iterator[None]:
+def cleanup_test_hosts(default_user: TestUser) -> Iterator[None]:
     """Delete matching test hosts at session teardown."""
     yield
-    default_test_user.hbi_api.delete_hosts(hostname_or_id=TEST_HOST_FQDN_PREFIX)
+    default_user.hbi_api.delete_hosts(hostname_or_id=TEST_HOST_FQDN_PREFIX)
 
 
 @pytest.fixture(scope="session")
-def default_test_user(config: Settings) -> Iterator[TestUser]:
+def default_user(config: Settings) -> Iterator[TestUser]:
     with build_test_user(config) as test_user:
+        yield test_user
+
+
+@pytest.fixture(scope="session")
+def default_user_cert(config: Settings) -> Iterator[TestUser]:
+    if config.current_env.lower() == "ephemeral":
+        pytest.skip("Certificate authentication requires Stage or Prod")
+    with build_test_user(config, auth_type="cert") as test_user:
         yield test_user

@@ -192,6 +192,9 @@ prod:
         jwt:
           refresh_token: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: refresh_token}
           grant_type: refresh_token
+        cert:
+          cert: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: cert}
+          key: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe, key: key}
     insights_inventory_qe_2:
       attributes:
         org_id: !from_vault {path: secrets/qe/prod/users/insights_inventory_qe_2, key: org_id}

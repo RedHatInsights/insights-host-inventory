@@ -1,5 +1,6 @@
 import json
 from collections.abc import Iterator
+from time import sleep
 from typing import Any
 
 from requests import Response
@@ -182,6 +183,149 @@ class InventoryAPI:
         response_json = response.json()
         return response_json["results"]
 
+    def get_hosts_by_id_response(
+        self,
+        host_id_list: list[str],
+        *,
+        branch_id: str | None = None,
+        per_page: int | None = None,
+        page: int | None = None,
+        order_by: str | None = None,
+        order_how: str | None = None,
+        fields: dict[str, Any] | None = None,
+    ) -> Response:
+        """Send a GET request to /hosts/{host_id_list} and return the raw response.
+
+        Args:
+            host_id_list: One or more host IDs to look up.
+        """
+        host_ids = ",".join(host_id_list)
+        params = _non_null_params(
+            branch_id=branch_id,
+            per_page=per_page,
+            page=page,
+            order_by=order_by,
+            order_how=order_how,
+            fields=fields,
+        )
+        return self._request("GET", f"/hosts/{host_ids}", params=params)
+
+    def get_hosts_by_id(
+        self,
+        host_id_list: list[str],
+        *,
+        branch_id: str | None = None,
+        per_page: int | None = None,
+        page: int | None = None,
+        order_by: str | None = None,
+        order_how: str | None = None,
+        fields: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Send a GET request to /hosts/{host_id_list} and return the parsed JSON body.
+
+        Raises requests.HTTPError if the response status code indicates
+        a failure.  All parameters are forwarded to get_hosts_by_id_response.
+
+        Args:
+            host_id_list: One or more host IDs to look up.
+        """
+        response = self.get_hosts_by_id_response(
+            host_id_list,
+            branch_id=branch_id,
+            per_page=per_page,
+            page=page,
+            order_by=order_by,
+            order_how=order_how,
+            fields=fields,
+        )
+        response.raise_for_status()
+
+        response_json = response.json()
+        return response_json["results"]
+
+    def get_hosts_system_profile_response(
+        self,
+        host_id_list: list[str],
+        *,
+        branch_id: str | None = None,
+        per_page: int | None = None,
+        page: int | None = None,
+        order_by: str | None = None,
+        order_how: str | None = None,
+        fields: dict[str, list[str]] | None = None,
+    ) -> Response:
+        """Send a GET request to /hosts/{host_id_list}/system_profile and return the raw response."""
+        host_ids = ",".join(host_id_list)
+        params = _non_null_params(
+            branch_id=branch_id,
+            per_page=per_page,
+            page=page,
+            order_by=order_by,
+            order_how=order_how,
+        )
+        params.update({f"fields[{name}]": ",".join(values) for name, values in (fields or {}).items()})
+        return self._request("GET", f"/hosts/{host_ids}/system_profile", params=params)
+
+    def get_hosts_system_profile(
+        self,
+        host_id_list: list[str],
+        *,
+        branch_id: str | None = None,
+        per_page: int | None = None,
+        page: int | None = None,
+        order_by: str | None = None,
+        order_how: str | None = None,
+        fields: dict[str, list[str]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Get the system profiles for the specified hosts, raising requests.HTTPError on failure."""
+        response = self.get_hosts_system_profile_response(
+            host_id_list,
+            branch_id=branch_id,
+            per_page=per_page,
+            page=page,
+            order_by=order_by,
+            order_how=order_how,
+            fields=fields,
+        )
+        response.raise_for_status()
+        return response.json()["results"]
+
+    def delete_hosts_by_id_response(
+        self,
+        host_id_list: list[str],
+        *,
+        branch_id: str | None = None,
+    ) -> Response:
+        """Send a DELETE request to /hosts/{host_id_list} and return the raw response."""
+        host_ids = ",".join(host_id_list)
+        return self._request("DELETE", f"/hosts/{host_ids}", params=_non_null_params(branch_id=branch_id))
+
+    def delete_hosts_by_id(
+        self, host_id_list: list[str], *, branch_id: str | None = None, wait_for_deleted: bool = True
+    ) -> None:
+        """Delete the specified hosts and wait for them to disappear unless wait_for_deleted is False."""
+        response = self.delete_hosts_by_id_response(host_id_list, branch_id=branch_id)
+        response.raise_for_status()
+        if not wait_for_deleted:
+            return
+
+        pending_ids = host_id_list
+        for _ in range(20):
+            remaining_ids = []
+            for host_id in pending_ids:
+                # A batch lookup returns 404 even when only one of the requested hosts is missing.
+                response = self.get_hosts_by_id_response([host_id], branch_id=branch_id)
+                if response.status_code == 404:
+                    continue
+                response.raise_for_status()
+                if response.json()["results"]:
+                    remaining_ids.append(host_id)
+            if not remaining_ids:
+                return
+            pending_ids = remaining_ids
+            sleep(0.5)
+        raise TimeoutError(f"Hosts were still visible after deletion: {', '.join(pending_ids)}")
+
     def delete_hosts_response(
         self,
         *,
@@ -287,63 +431,3 @@ class InventoryAPI:
         )
         response.raise_for_status()
         return response.json()
-
-    def get_hosts_by_id_response(
-        self,
-        host_id_list: list[str],
-        *,
-        branch_id: str | None = None,
-        per_page: int | None = None,
-        page: int | None = None,
-        order_by: str | None = None,
-        order_how: str | None = None,
-        fields: dict[str, Any] | None = None,
-    ) -> Response:
-        """Send a GET request to /hosts/{host_id_list} and return the raw response.
-
-        Args:
-            host_id_list: One or more host IDs to look up.
-        """
-        host_ids = ",".join(host_id_list)
-        params = _non_null_params(
-            branch_id=branch_id,
-            per_page=per_page,
-            page=page,
-            order_by=order_by,
-            order_how=order_how,
-            fields=fields,
-        )
-        return self._request("GET", f"/hosts/{host_ids}", params=params)
-
-    def get_hosts_by_id(
-        self,
-        host_id_list: list[str],
-        *,
-        branch_id: str | None = None,
-        per_page: int | None = None,
-        page: int | None = None,
-        order_by: str | None = None,
-        order_how: str | None = None,
-        fields: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Send a GET request to /hosts/{host_id_list} and return the parsed JSON body.
-
-        Raises requests.HTTPError if the response status code indicates
-        a failure.  All parameters are forwarded to get_hosts_by_id_response.
-
-        Args:
-            host_id_list: One or more host IDs to look up.
-        """
-        response = self.get_hosts_by_id_response(
-            host_id_list,
-            branch_id=branch_id,
-            per_page=per_page,
-            page=page,
-            order_by=order_by,
-            order_how=order_how,
-            fields=fields,
-        )
-        response.raise_for_status()
-
-        response_json = response.json()
-        return response_json["results"]

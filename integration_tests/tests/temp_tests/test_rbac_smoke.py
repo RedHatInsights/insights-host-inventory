@@ -7,13 +7,13 @@ from integration_tests.utils.user import TestUser
 from integration_tests.utils.user import build_test_user
 
 
-def test_rbac_user_setup(default_test_user: TestUser) -> None:
+def test_rbac_user_setup(default_user: TestUser) -> None:
     from iqe_library.rbac.v2 import RbacV2Client
 
-    config = default_test_user.config
+    config = default_user.config
     user = config.non_org_admin_user
     username = config.users[user].attributes.username
-    rbac = default_test_user.rbac
+    rbac = default_user.rbac
     permissions = ["inventory:hosts:read"]
     if isinstance(rbac, RbacV2Client):
         workspace = rbac.get_workspace_id("default")

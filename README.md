@@ -383,9 +383,10 @@ pytest tests/api/auth/test_auth.py::test_validate_valid_identity
 
 The standalone `integration_tests/` consumer uses
 `iqe-library[config,vault,http,kerberos,ephemeral,users,unleash]`.
-Its `default_test_user` fixture owns the session shared by the Inventory API
-client and the archive uploader, and closes it at teardown.
-For independent users/auth modes, use the `build_test_user(config,
+Its `default_user` fixture owns the session shared by the Inventory API
+client and the archive uploader, and closes it at teardown. Use
+`default_user_cert` to authenticate the same configured user with a certificate.
+For other users/auth modes, use the `build_test_user(config,
 user="...", auth_type="...")` context manager rather than modifying shared config.
 Canonical auth names are `basic`, `jwt`, `cert`, `identity`, and `none`.
 
