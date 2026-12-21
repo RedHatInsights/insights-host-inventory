@@ -1,0 +1,1 @@
+TEST_RESOURCE_PREFIX = "hbi-test"

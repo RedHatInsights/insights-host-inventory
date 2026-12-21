@@ -379,6 +379,27 @@ pytest tests/api/auth/test_auth.py::test_validate_valid_identity
 
 - Note: Ensure DB-related environment variables are set before running tests.
 
+#### Shared-session Integration Tests
+
+The standalone `integration_tests/` consumer uses
+`iqe-library[config,vault,http,kerberos,ephemeral,users,unleash]`.
+Its `default_user` fixture owns the session shared by the Inventory API
+client and the archive uploader, and closes it at teardown. Use
+`default_user_cert` to authenticate the same configured user with a certificate.
+For other users/auth modes, use the `build_test_user(config,
+user="...", auth_type="...")` context manager rather than modifying shared config.
+Canonical auth names are `basic`, `jwt`, `cert`, `identity`, and `none`.
+
+Inventory defaults to JWT. Stage and Prod use their own Vault token references
+with the refresh-token grant; ephemeral uses a password grant for provisioned users.
+`default_user` stays at the root,
+credentials are under `users.<name>.auth.<type>`, and HTTP settings/headers are
+under `http`. Override selection with `DYNACONF_DEFAULT_USER` and
+`DYNACONF_HTTP__DEFAULT_AUTH_TYPE`; `HBI_TEST_AUTH_TYPE` is no longer used.
+
+See [Integration Tests](integration_tests/README.md) for installation, development,
+configuration, and running tests.
+
 #### IQE Integration Tests
 
 The repository now includes the IQE (Insights QE) test suite in the `iqe-host-inventory-plugin/` directory. These are comprehensive integration tests that cover:

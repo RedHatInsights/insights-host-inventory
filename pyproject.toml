@@ -104,7 +104,11 @@ dev = [
     "faker",
     "opentelemetry-test-utils==0.66b2",
     "pytest-dotenv>=0.5.2",
+    "pydantic",
+    "iqe-library[config,vault,http,kerberos,ephemeral,users,unleash,email]",
+    "ocviapy",
 ]
+ibutsu = ["pytest-ibutsu>=3.1.7"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -144,6 +148,11 @@ module = "tabulate"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# These libraries do not ship typing metadata.
+module = ["dynaconf", "dynaconf.*", "ocviapy"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 # Generated API code in IQE plugin
 module = [
   "iqe_host_inventory_api",
@@ -171,11 +180,14 @@ ignore_errors = true
 
 [tool.uv]
 package = false
-default-groups = "all"
+default-groups = ["dev"]
 required-version = ">=0.11.8"
 # Prefer uv-managed CPython so extension builds (e.g. psycopg2) get headers even when
 # the system interpreter lacks a matching -devel package.
 python-preference = "managed"
+
+[tool.uv.sources]
+iqe-library = { path = "../../../iqe-library", editable = true }
 
 [[tool.uv.index]]
 name = "pypi"
