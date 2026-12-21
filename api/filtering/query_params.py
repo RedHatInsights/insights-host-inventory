@@ -35,6 +35,9 @@ class HostFilters:
     last_scan_result: list[str] | None = None
     last_scan_start: str | None = None
     last_scan_end: str | None = None
+    policy_assignment: list[str] | None = None
+    compliance_last_scan_start: str | None = None
+    compliance_last_scan_end: str | None = None
 
 
 @dataclass(slots=True)

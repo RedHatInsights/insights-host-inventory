@@ -578,6 +578,43 @@ class TestCreateExportWithView:
             assert mock_handle_error.call_args[0][1] == 403
             assert "Insufficient permissions to filter by malware" in mock_handle_error.call_args[0][0]
 
+    @pytest.mark.parametrize(
+        "host_filters",
+        [
+            {"policy_assignment": ["assigned"]},
+            {"policy_assignment": ["not_assigned"]},
+            {"compliance_last_scan_start": "2026-01-01T00:00:00+00:00"},
+            {"compliance_last_scan_end": "2026-01-01T00:00:00+00:00"},
+        ],
+    )
+    @mock.patch("app.queue.export_service._handle_export_error")
+    def test_export_with_view_rejects_unauthorized_compliance_host_filters(
+        self, mock_handle_error, flask_app, db_create_view, inventory_config, host_filters
+    ):
+        with (
+            flask_app.app.app_context(),
+            mock.patch("app.queue.export_service.get_allowed_app_services", return_value=set()),
+        ):
+            view = db_create_view(
+                configuration={
+                    "columns": [{"key": "display_name"}],
+                    "filters": {"host": host_filters},
+                },
+                created_by="51234567",
+            )
+
+            assert (
+                _create_export(
+                    inventory_config,
+                    filters={"view_id": str(view.id)},
+                    x_rh_identity=es_utils.X_RH_IDENTITY_DEFAULT,
+                )
+                is False
+            )
+            mock_handle_error.assert_called_once()
+            assert mock_handle_error.call_args[0][1] == 403
+            assert "Insufficient permissions to filter by compliance" in mock_handle_error.call_args[0][0]
+
 
 class TestCreateExportWithInlineConfiguration:
     """Inline configuration carries the table's live (possibly unsaved) WYSIWYG state."""
@@ -849,6 +886,39 @@ class TestCreateExportWithInlineConfiguration:
             mock_handle_error.assert_called_once()
             assert mock_handle_error.call_args[0][1] == 400
             assert "mutually exclusive" in mock_handle_error.call_args[0][0]
+
+    @pytest.mark.parametrize(
+        "policy_assignment",
+        [
+            ["maybe"],
+            ["assigned", "maybe"],
+            "assigned",
+        ],
+    )
+    @mock.patch("app.queue.export_service._handle_export_error")
+    def test_inline_config_invalid_policy_assignment_returns_error(
+        self, mock_handle_error, flask_app, db_create_host, inventory_config, policy_assignment
+    ):
+        """An unrecognized assignment must be a 400. Skipping it would export every host."""
+        with flask_app.app.app_context():
+            db_create_host()
+
+            assert (
+                _create_export(
+                    inventory_config,
+                    filters={
+                        "configuration": {
+                            "columns": [{"key": "display_name"}],
+                            "filters": {"host": {"policy_assignment": policy_assignment}},
+                        }
+                    },
+                    x_rh_identity=es_utils.X_RH_IDENTITY_DEFAULT,
+                )
+                is False
+            )
+            mock_handle_error.assert_called_once()
+            assert mock_handle_error.call_args[0][1] == 400
+            assert "policy_assignment" in mock_handle_error.call_args[0][0]
 
     @mock.patch("app.queue.export_service._handle_export_error")
     def test_inline_config_invalid_workspace_id_returns_error(
@@ -1646,6 +1716,37 @@ class TestGetHostsToExportWithColumns:
 
                 assert sorted(r["display_name"] for r in results) == expected
                 joined = [q for q in queries if "LEFT OUTER JOIN" in q.upper() and "hosts_app_data_malware" in q]
+                assert len(joined) == 1
+
+    def test_compliance_host_filter_joins_compliance_and_matches_only_that_host(
+        self, flask_app, db_create_host, db_create_host_app_data
+    ):
+        """Compliance filters must LEFT JOIN compliance. An unjoined table cross-matches other hosts."""
+        with flask_app.app.app_context():
+            assigned = db_create_host(host=db_host(display_name="assigned"))
+            unassigned = db_create_host(host=db_host(display_name="unassigned"))
+            db_create_host(host=db_host(display_name="never-sent"))
+            policy = {"id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "name": "PCI DSS"}
+            db_create_host_app_data(str(assigned.id), "test", "compliance", policies=[policy])
+            db_create_host_app_data(str(unassigned.id), "test", "compliance", policies=[])
+            identity = Identity(USER_IDENTITY)
+
+            cases = [
+                ({"policy_assignment": ["assigned"]}, ["assigned"]),
+                ({"policy_assignment": ["not_assigned"]}, ["unassigned"]),
+            ]
+            for host_filter, expected in cases:
+                with _capture_sql() as queries:
+                    results = list(
+                        get_hosts_to_export(
+                            identity,
+                            export_fields=["host_id", "display_name"],
+                            host_filter=host_filter,
+                        )
+                    )
+
+                assert sorted(r["display_name"] for r in results) == expected
+                joined = [q for q in queries if "LEFT OUTER JOIN" in q.upper() and "hosts_app_data_compliance" in q]
                 assert len(joined) == 1
 
     def test_workloads_column_extracts_root_keys(self, flask_app, db_create_host):
