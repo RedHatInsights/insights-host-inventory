@@ -440,6 +440,56 @@ class InventoryAPI:
         response.raise_for_status()
         return response.json()
 
+    def get_default_staleness_response(self) -> Response:
+        """Send a GET request to /account/staleness/defaults and return the raw response."""
+        return self._request("GET", "/account/staleness/defaults")
+
+    def get_default_staleness(self) -> dict[str, Any]:
+        """Get the system default staleness settings, raising on failure."""
+        response = self.get_default_staleness_response()
+        response.raise_for_status()
+        return response.json()
+
+    def get_staleness_response(self) -> Response:
+        """Send a GET request to /account/staleness and return the raw response."""
+        return self._request("GET", "/account/staleness")
+
+    def get_staleness(self) -> dict[str, Any]:
+        """Get the account's effective staleness settings, raising on failure."""
+        response = self.get_staleness_response()
+        response.raise_for_status()
+        return response.json()
+
+    def create_staleness_response(self, body: dict[str, Any]) -> Response:
+        """Send a POST request to /account/staleness and return the raw response."""
+        return self._request("POST", "/account/staleness", json=body)
+
+    def create_staleness(self, settings: dict[str, int]) -> dict[str, Any]:
+        """Create custom staleness settings, raising on failure."""
+        response = self.create_staleness_response(settings)
+        response.raise_for_status()
+        return response.json()
+
+    def patch_staleness_response(self, body: dict[str, Any]) -> Response:
+        """Send a PATCH request to /account/staleness and return the raw response."""
+        return self._request("PATCH", "/account/staleness", json=body)
+
+    def patch_staleness(self, settings: dict[str, int]) -> dict[str, Any]:
+        """Update custom staleness settings, raising on failure."""
+        response = self.patch_staleness_response(settings)
+        response.raise_for_status()
+        return response.json()
+
+    def delete_staleness_response(self) -> Response:
+        """Send a DELETE request to /account/staleness and return the raw response."""
+        return self._request("DELETE", "/account/staleness")
+
+    def delete_staleness(self, *, missing_ok: bool = False) -> None:
+        """Delete the account's custom staleness settings, optionally tolerating a missing record."""
+        response = self.delete_staleness_response()
+        if not (missing_ok and response.status_code == 404):
+            response.raise_for_status()
+
     def get_workspace_list_response(
         self,
         *,

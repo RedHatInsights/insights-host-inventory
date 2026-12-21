@@ -53,6 +53,11 @@ uv run mypy integration_tests
 
 ## Running Tests
 
+The host staleness lifecycle test temporarily shortens the culling timeout for
+every host in the default test organization. Run it only in an exclusive test
+organization where every host is disposable. The reaper can delete eligible
+hosts regardless of their names.
+
 ```bash
 # Run the full suite (stage by default)
 uv run pytest integration_tests
@@ -61,9 +66,10 @@ uv run pytest integration_tests
 uv run pytest integration_tests/tests/test_smoke.py::test_hosts_status_code
 ```
 
-At session teardown, the `cleanup_test_resources` fixture cleans up the default
-and configured secondary test organizations. It deletes hosts whose FQDNs or
-display names contain `hbi-test` and workspaces whose names start with
+At session teardown, the `cleanup_test_resources` fixture removes any custom
+staleness settings from the default test organization. It then cleans up the
+default and configured secondary test organizations, deleting hosts whose FQDNs
+or display names contain `hbi-test` and workspaces whose names start with
 `hbi-test`, case-insensitively. This includes resources left by earlier sessions
 and applies even when only the authentication smoke test is selected. Use
 dedicated test organizations.

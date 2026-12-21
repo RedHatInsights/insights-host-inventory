@@ -83,13 +83,12 @@ def _delete_test_resources(user: TestUser) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def cleanup_test_resources(default_user: TestUser, secondary_user: TestUser | None) -> Iterator[None]:
-    """Delete matching hosts and workspaces in the configured test accounts."""
+    """Reset default-user staleness and delete matching hosts and workspaces."""
     yield
-    try:
-        _delete_test_resources(default_user)
-    finally:
-        if secondary_user is not None:
-            _delete_test_resources(secondary_user)
+    default_user.hbi_api.delete_staleness(missing_ok=True)
+    _delete_test_resources(default_user)
+    if secondary_user is not None:
+        _delete_test_resources(secondary_user)
 
 
 @pytest.fixture(scope="session")
