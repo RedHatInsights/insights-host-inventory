@@ -46,7 +46,7 @@ dependencies = [
     "opentelemetry-instrumentation-confluent-kafka~=0.53b",
     "unleashclient==6.9.1",
     "rpds-py==2026.9.1",
-    "starlette~=1.10.0",
+    "starlette~=1.11.2",
 ]
 
 [tool.ruff]
