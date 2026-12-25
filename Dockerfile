@@ -6,7 +6,7 @@ RUN ./configure --prefix=/usr && \
     make && \
     make install
 
-FROM registry.access.redhat.com/ubi10/ubi-minimal:latest@sha256:5d4c239582d5bb9e080ccc7f766330852edd66c3dc43dcb0f7c1d4ab39055b51
+FROM registry.access.redhat.com/ubi10/ubi-minimal:latest@sha256:e4afdd8e55559329964e4935c83bfe0dafe65dd3ece550c4e5f531127b6c31ae
 
 USER root
 
@@ -58,8 +58,15 @@ ENV UV_COMPILE_BYTECODE=1
 # See https://github.com/grpc/grpc/issues/43754
 ENV GRPC_PYTHON_CFLAGS=-march=x86-64-v2
 
+# uv is a build-time tool only: remove it (and its caches) from the final image so
+# its vendored TLS stack does not ship (e.g. GHSA-hq85-5cpj-mr62). It is removed in
+# this same layer so it never persists in any committed layer. dumb-init, installed
+# from the same bootstrap file, stays (it is the ENTRYPOINT).
 RUN python3 -m pip install --require-hashes -r requirements-bootstrap.txt && \
     uv sync --frozen --no-dev && \
+    python3 -m pip uninstall -y uv && \
+    rm -f /usr/local/bin/uvx && \
+    rm -rf /root/.cache/uv && \
     chown -R 1001:0 "$APP_ROOT/.venv"
 
 ENV PATH="$APP_ROOT/.venv/bin:$PATH"
