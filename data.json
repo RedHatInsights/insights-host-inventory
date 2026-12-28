@@ -59,10 +59,10 @@
     },
     "Q4": {
       "quarter": "Q4",
-      "updated": "2026-12-25",
-      "collected_at": "2026-12-25T14:01:12Z",
+      "updated": "2026-12-28",
+      "collected_at": "2026-12-28T14:01:26Z",
       "stale": {
-        "period": "2026-10-01 to 2026-12-25",
+        "period": "2026-10-01 to 2026-12-28",
         "data": {
           "total": 138,
           "merged": 125,
@@ -74,11 +74,11 @@
           "avg_ttfr": 22.1,
           "pct_reviewed_24h": 78.57,
           "no_review_24h": 12,
-          "open_15d": 11
+          "open_15d": 12
         }
       },
       "review": {
-        "period": "2026-10-01 to 2026-12-25",
+        "period": "2026-10-01 to 2026-12-28",
         "data": {
           "total": 138,
           "merged": 125,
@@ -90,7 +90,7 @@
           "avg_ttfr": 22.1,
           "pct_reviewed_24h": 78.57,
           "no_review_24h": 12,
-          "open_15d": 11
+          "open_15d": 12
         }
       }
     }
