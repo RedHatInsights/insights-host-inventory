@@ -45,7 +45,7 @@ dependencies = [
     "opentelemetry-instrumentation-botocore==0.66b2",
     "opentelemetry-instrumentation-confluent-kafka~=0.53b",
     "unleashclient==6.9.1",
-    "rpds-py==2026.9.1",
+    "rpds-py==2026.12.2",
     "starlette~=1.10.0",
 ]
 
